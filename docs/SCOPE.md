@@ -168,7 +168,7 @@ Three ways out, in order of preference:
 3. **File-level diagnostics only.** Everything on line 1. Honest, ugly, and a real product for the
    preview-plus-score use case — acceptable for a private preview build, not for 1.0.
 
-**Recommendation:** open the engine issue now, ship (2) in M0, cut over to (1) when it lands and
+**Recommendation:** tracked upstream in [emailens/engine#14](https://github.com/emailens/engine/issues/14). Ship (2) in M0, cut over to (1) when it lands and
 make it the engine peer-dependency floor for extension v0.2.
 
 ### 6.2 Compiled formats break the mapping again
@@ -350,7 +350,7 @@ render farm, which is structurally incompatible with typing-speed feedback.
 
 | Risk | Severity | Mitigation |
 |---|---|---|
-| Positions never land upstream (§6.1) → squiggles land on wrong lines | **high** | ship interim resolver, be explicit in README, keep file-level fallback honest |
+| [engine#14](https://github.com/emailens/engine/issues/14) never lands → squiggles land on wrong lines | **high** | ship interim resolver, be explicit in README, keep file-level fallback honest |
 | Compiled-format users (React Email is the growth segment) get a worse experience | high | invest in "Show compiled HTML" + preview quality; be loud that HTML positions ≠ TSX positions |
 | Typing-path perf on big templates | medium | budget in §6.4, worker escape hatch, hard `MAX_HTML_SIZE` guard |
 | Native `isolated-vm` in the extension host | medium | never bundle; workspace child process (§6.3) |
@@ -364,7 +364,7 @@ render farm, which is structurally incompatible with typing-speed feedback.
 
 ```
 M0 walking skeleton      ~4 d   private VSIX, dogfood internally
-   └─ open engine issue: source positions on BaseIssue     ← start day 1, it has lead time
+   └─ engine#14: source positions on BaseIssue             ← filed; it has lead time
 M1 v0.1.0 marketplace    ~8 d   preview + diagnostics + quick fixes, HTML only
 M2 v0.2.0                ~8 d   tree view, diff, compile formats, inbox strip
 M3 v1.0.0                ~7 d   AI fixes (Copilot LM first), hosted screenshots/share, LM tool
@@ -377,7 +377,7 @@ that should be filed immediately.
 
 ## 13. Open questions for the team
 
-1. **Engine positions:** is adding `loc` to `BaseIssue` acceptable as an engine feature, and who owns it?
+1. **Engine positions:** [engine#14](https://github.com/emailens/engine/issues/14) is filed — who picks it up, and does it gate extension v0.2?
 2. **Repo hygiene:** this repo still contains the GitHub demo scaffold (`index.html`, demo `package.json`,
    auto-assign/proof-html workflows). Clear it as part of M0?
 3. **Publisher identity:** is there an existing `emailens` Marketplace publisher, and do we want Open VSX from day one?
