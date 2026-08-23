@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CSS_SUPPORT, EMAIL_CLIENTS } from "@emailens/engine";
-import { propertyAt, supportMarkdown } from "../hover";
+import { declarationAt, propertyAt, supportMarkdown } from "../hover";
 import {
   mergeConfig,
   overriddenFields,
@@ -115,5 +115,53 @@ describe("project configuration", () => {
     const project = parseProjectConfig('{"clients":["gmail-web"]}', "emailensrc");
     expect(overriddenFields(project)).toEqual(["clients"]);
     expect(overriddenFields(undefined)).toEqual([]);
+  });
+});
+
+describe("the hover agrees with the linter", () => {
+  // The linter gates partial support on the value. A hover that reads the
+  // property alone contradicts it on the most ordinary declarations in email,
+  // and the reader has no way to tell which half is wrong.
+  const style = (decl: string) => `<div style="${decl}">x</div>`;
+
+  test("an ordinary value is not reported as partial", () => {
+    const html = style("font-size: 14px");
+    const md = supportMarkdown("font-size", declarationAt(html, html.indexOf("font-size") + 2)!.value)!;
+    expect(md).not.toContain("**Partial in:**");
+    expect(md).toContain("Partial for other values in:");
+    expect(md).toContain("Outlook Classic");
+  });
+
+  test("the value the caveat is about is still reported as partial", () => {
+    const html = style("font-size: 1rem");
+    const md = supportMarkdown("font-size", declarationAt(html, html.indexOf("font-size") + 2)!.value)!;
+    expect(md).toContain("**Partial in:**");
+    expect(md).not.toContain("Partial for other values in:");
+  });
+
+  test("dropped clients are unaffected by the value", () => {
+    const html = style("border-radius: 8px");
+    const md = supportMarkdown("border-radius", declarationAt(html, html.indexOf("border-radius") + 2)!.value)!;
+    expect(md).toContain("**Dropped in:** Outlook (New), Outlook Classic");
+  });
+
+  test("without a value it still lists every partial client", () => {
+    expect(supportMarkdown("font-size")).toContain("**Partial in:**");
+  });
+
+  test("reads the value out of both a style attribute and a <style> rule", () => {
+    const attr = style("letter-spacing: -1px");
+    expect(declarationAt(attr, attr.indexOf("letter-spacing") + 2)).toEqual({
+      property: "letter-spacing",
+      value: "-1px",
+    });
+    const rule = "<style>\n  .a { letter-spacing: -1px; color: red }\n</style>";
+    expect(declarationAt(rule, rule.indexOf("letter-spacing") + 2)).toEqual({
+      property: "letter-spacing",
+      value: "-1px",
+    });
+    // A declaration with no terminator runs to the end of the line, not the file.
+    const loose = "<style>\n  .a { color: red\n  .b { font-size: 1rem }\n</style>";
+    expect(declarationAt(loose, loose.indexOf("color") + 2)?.value).toBe("red");
   });
 });

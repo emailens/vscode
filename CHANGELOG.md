@@ -8,11 +8,11 @@ First release. Requires `@emailens/engine` 0.10.2.
 
 - **Linting as you type.** Every check `auditEmail()` runs — CSS compatibility across 21 clients, spam, accessibility, links, images, overflow, visual bugs, inbox preview, size, template variables — reported in the Problems panel on the characters that caused them. Audits are debounced 300ms and skipped when a content hash shows the text is unchanged, so saving or undoing whitespace costs nothing.
 
-- **Partial support is reported on the values that break, not on the property.** caniemail rates `font-size` partial in Outlook because `rem` is dropped, and `background` partial because only the colour survives — so the engine used to underline `font-size: 14px` and `background: #ffffff` too. Engine 0.10.2 gates eight more properties on the value actually written, which takes 982 findings down to 381 across its own fixtures. What is left in the Problems panel is what a client will really render differently.
+- **Partial support is reported on the values that break, not on the property.** caniemail rates `font-size` partial in Outlook because `rem` is dropped, and `background` partial because only the colour survives, so the engine used to underline `font-size: 14px` and `background: #ffffff` too. Engine 0.10.2 gates eight more properties on the value actually written, which takes 982 findings down to 387 across its own fixtures, and points each surviving finding at the declaration that caused it rather than at every declaration of that property. What is left in the Problems panel is what a client will really render differently.
 
 - **A rule broken in twelve elements underlines twelve elements.** The engine records every occurrence of a finding, and each gets its own squiggle, capped by `emailens.maxOccurrencesPerRule` so one mistake can't fill the panel.
 
-- **One underline per problem, not per client.** The engine reports per client because a score is per client; six clients failing one declaration would stack six identical squiggles, so they collapse into a single finding naming them — `border-radius — not supported in Outlook (New), Outlook Classic; partial support in Yahoo Mail +2` — at the worst severity present.
+- **One underline per problem, not per client.** The engine reports per client because a score is per client; six clients failing one declaration would stack six identical squiggles, so they collapse into a single finding naming them — `transition — not supported in Gmail, Outlook (New) +6; partial support in Yahoo Mail +3` — at the worst severity present.
 
 - **Per-client preview** (`Emailens: Open Preview to the Side`). Renders the email *transformed for a chosen client* rather than as the browser would show it: Gmail with `<style>` stripped, Outlook through the Word engine, Apple Mail through WebKit. Client picker, score chips worst-first, the client's own dark mode, re-rendering as you type without losing your scroll position.
 
@@ -20,7 +20,7 @@ First release. Requires `@emailens/engine` 0.10.2.
 
 - **Quick Fixes** for what is mechanical: `http://` to `https://`, an empty `alt` on an image that has none, `lang` on `<html>`, a charset in `<head>`, `display:block` on an image. Where a repair needs judgement, the engine's snippet is offered to copy rather than applied; where the engine has no snippet, nothing is offered.
 
-- **Support hovers.** Hover a CSS property for the caniemail lookup in place — how many of the 21 clients support it, which drop it, which are partial.
+- **Support hovers.** Hover a CSS property for the caniemail lookup in place: how many of the 21 clients support it, which drop it, which are partial *for the value you wrote*, and which are partial only for values you did not. The last distinction is the point. caniemail rates `font-size` partial in seven clients because `rem` is dropped, so a hover that counted properties would say "partial in 7 clients" over a `font-size: 14px` the linter deliberately left alone, and the reader would have no way to tell which half to believe.
 
 - **Emails split across files.** A local `<link rel="stylesheet">` is read and folded in before analysis, so linked CSS is actually checked — and a finding inside it is reported *in the stylesheet*, on its own line. Editing a stylesheet re-lints the emails that use it. A file with no `<html>` or `<body>` is treated as a fragment, and the checks that describe a whole email are suppressed for it.
 

@@ -57,11 +57,30 @@ describe("one underline per element, not per client", () => {
     expect(inline).toHaveLength(1);
     expect(inline[0].clients!.length).toBeGreaterThan(1);
     expect(inline[0].source).toMatch(/^\d+ clients$/);
-    // Clients where the property is dropped and where it is merely partial are
-    // one finding, at the worse of the two severities.
     expect(inline[0].message).toContain("not supported in");
-    expect(inline[0].message).toContain("partial support in");
     expect(inline[0].severity).toBe("warning");
+  });
+
+  test("dropped and partial clients merge into one finding at the worse severity", () => {
+    // `transition: all` is unsupported in Gmail and Outlook and partial in
+    // Yahoo, whose note is specifically about the `all` keyword. Both
+    // severities describe the same characters, so they are one underline.
+    //
+    // The engine gates partial support on the value, so this needs a value the
+    // caveat is actually about: `border-radius: 4px` used to produce a mixed
+    // finding and no longer does, because Yahoo renders it correctly.
+    const html = '<html><body><div style="transition:all 0.3s">a</div></body></html>';
+    const merged = findings(html).filter((f) => f.code === "transition");
+    expect(merged).toHaveLength(1);
+    expect(merged[0].message).toContain("not supported in");
+    expect(merged[0].message).toContain("partial support in");
+    expect(merged[0].severity).toBe("warning");
+
+    // …and the value that the caveat is not about produces no partial half.
+    const safe = findings('<html><body><div style="transition:opacity 0.3s">a</div></body></html>')
+      .filter((f) => f.code === "transition");
+    expect(safe[0].message).toContain("not supported in");
+    expect(safe[0].clients).not.toContain("Yahoo Mail");
   });
 
   test("every element that breaks a rule gets its own underline", () => {

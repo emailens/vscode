@@ -113,8 +113,11 @@ team's choices live in the repo next to the CI that enforces them.
 ## Hovers
 
 Hover a CSS property and see where it lands: how many of the 21 clients support
-it, which drop it, which are partial. The lookup you would otherwise make on
-caniemail, in the file you are already in.
+it, which drop it, and which are partial *for the value you wrote*. Clients
+whose caveat is about some other value are listed separately, because
+`font-size` being partial in seven clients is about `rem`, not about the `14px`
+under your cursor. The lookup you would otherwise make on caniemail, in the file
+you are already in, and agreeing with the squiggles.
 
 ## Commands
 

@@ -4,7 +4,7 @@ import type { AuditOptions, AuditReport } from "@emailens/engine";
 import { toFindings, worstClient, type Finding } from "./report";
 import * as preview from "./preview/panel";
 import { repairFor, snippetFor, type Edit } from "./fixes";
-import { propertyAt, supportMarkdown } from "./hover";
+import { declarationAt, supportMarkdown } from "./hover";
 import {
   findStylesheetLinks,
   inlineStylesheets,
@@ -532,9 +532,9 @@ function editAction(
 class SupportHover implements vscode.HoverProvider {
   provideHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
     if (!shouldLint(document)) return undefined;
-    const property = propertyAt(document.getText(), document.offsetAt(position));
-    if (!property) return undefined;
-    const markdown = supportMarkdown(property);
+    const declaration = declarationAt(document.getText(), document.offsetAt(position));
+    if (!declaration) return undefined;
+    const markdown = supportMarkdown(declaration.property, declaration.value);
     if (!markdown) return undefined;
     return new vscode.Hover(new vscode.MarkdownString(markdown));
   }
