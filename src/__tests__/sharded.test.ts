@@ -18,13 +18,43 @@ describe("partials are not whole emails", () => {
     expect(isFragment("<body>x</body>")).toBe(false);
   });
 
+  test("a comment mentioning the tags is still a fragment", () => {
+    // Found by writing a sample partial whose comment explained that it had no
+    // <html> or <body>, and watching the linter read the tag names out of the
+    // prose and treat the file as a finished email. Five findings about a
+    // missing <head>, on a file that is a table.
+    expect(isFragment("<!-- wrap in <html> before sending -->\n<td>x</td>")).toBe(true);
+    expect(isFragment("<!-- goes inside <body> -->\n<table><tr><td>x</td></tr></table>")).toBe(true);
+    // And a real tag after a comment is still a real tag.
+    expect(isFragment("<!-- a header -->\n<html><body>x</body></html>")).toBe(false);
+  });
+
   test("the checks a partial can't answer are the ones we skip", () => {
     // A partial has no <head>, so a missing charset is not its problem.
     expect(isDocumentLevelRule("missing-charset")).toBe(true);
     expect(isDocumentLevelRule("gmail-clipped")).toBe(true);
+    // A footer carries the unsubscribe link and the postal address, and a
+    // header partial is not the footer. `missing-unsubscribe` is an *error*,
+    // so reporting it against every partial in a project put the loudest
+    // severity available on the files least able to answer for it. The README
+    // has claimed these were suppressed since before they were.
+    expect(isDocumentLevelRule("missing-unsubscribe")).toBe(true);
+    expect(isDocumentLevelRule("missing-physical-address")).toBe(true);
     // But a broken link in a partial is still a broken link.
     expect(isDocumentLevelRule("insecure-link")).toBe(false);
     expect(isDocumentLevelRule("img-missing-alt")).toBe(false);
+  });
+
+  test("a real partial keeps only what it can answer for", () => {
+    // End to end through the engine, on the kind of file this is actually for:
+    // a header with a link in it and no document around it.
+    const header = '<table role="presentation"><tr><td style="border-radius:4px">' +
+      '<a href="http://example.com/shop">Shop</a></td></tr></table>';
+    expect(isFragment(header)).toBe(true);
+    const kept = toFindings(auditEmail(header, { positions: true }))
+      .filter((f) => !isDocumentLevelRule(f.code))
+      .map((f) => f.code);
+    expect([...new Set(kept)].sort()).toEqual(["border-radius", "insecure-link"]);
   });
 
   test("linting a partial the naive way invents problems", () => {

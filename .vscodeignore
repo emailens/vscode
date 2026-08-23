@@ -7,6 +7,7 @@
 
 .vscode/**
 .vscode-test/**
+samples/**
 .vscode-test.mjs
 .github/**
 src/**
@@ -20,6 +21,7 @@ bun.lock
 .gitignore
 docs/*.svg
 docs/SCOPE.md
+docs/MANUAL-TESTING.md
 CONTRIBUTING.md
 RELEASING.md
 CODE_OF_CONDUCT.md

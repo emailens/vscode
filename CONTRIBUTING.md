@@ -22,7 +22,17 @@ bun run typecheck            # tsc --noEmit
 
 **bun, not npm**, matching the other Emailens repos.
 
-Press <kbd>F5</kbd> to launch an Extension Development Host with the extension loaded.
+Press <kbd>F5</kbd> — **Run Extension**. A second window opens with `samples/`
+as its folder and the extension loaded from source, rebuilding on save. That
+folder is there because an extension that lints email is untestable without an
+email, and because several of the things it decides — the project config, a
+linked stylesheet, resolving the workspace's own MJML compiler — only exist
+when a folder is open. `samples/README.md` says what each file demonstrates.
+
+The suites cannot tell you whether forty squiggles on a real campaign is useful
+or whether the preview reads well at your window size.
+[docs/MANUAL-TESTING.md](./docs/MANUAL-TESTING.md) is the pass for that, and it
+is the last thing between a green build and a release.
 
 ## Architecture Overview
 

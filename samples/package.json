@@ -1,0 +1,9 @@
+{
+  "name": "emailens-samples",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Emails to open in the Extension Development Host. Not part of the extension.",
+  "devDependencies": {
+    "mjml": "^5.4.0"
+  }
+}

@@ -29,7 +29,11 @@ export interface StylesheetLink {
  * subject line and no unsubscribe link, none of which belong to it.
  */
 export function isFragment(html: string): boolean {
-  return !/<(?:html|body)[\s>]/i.test(html);
+  // Comments first. A partial that says `<!-- wrap in <html> before sending -->`
+  // is still a partial, and reading the tag name out of the prose made it look
+  // like a whole document — which put five findings about a missing <head> on
+  // a file that is a table.
+  return !/<(?:html|body)[\s>]/i.test(html.replace(/<!--[\s\S]*?-->/g, " "));
 }
 
 /**
@@ -48,6 +52,12 @@ const DOCUMENT_LEVEL_RULES = new Set([
   "preheader-too-long",
   "gmail-clipped",
   "gmail-clip-warning",
+  // A footer carries these, and a header partial is not the footer. Reported
+  // against every fragment in a project, `missing-unsubscribe` was an error
+  // per file — the loudest severity there is, on the file least able to answer
+  // for it.
+  "missing-unsubscribe",
+  "missing-physical-address",
 ]);
 
 /** Sections that only make sense for a complete email. */
