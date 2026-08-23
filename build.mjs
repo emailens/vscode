@@ -35,6 +35,31 @@ const preferCommonJs = {
   },
 };
 
+/**
+ * Markers for the VS Code watch task.
+ *
+ * `.vscode/tasks.json` has to know when a rebuild starts and finishes, so that
+ * pressing F5 waits for the bundle instead of launching the previous one.
+ * esbuild's own watch logging is not a stable contract — these strings are
+ * ours, so the problem matcher cannot break under us when esbuild changes its
+ * wording.
+ */
+const watchMarkers = {
+  name: "watch-markers",
+  setup(build) {
+    build.onStart(() => console.log("[watch] build started"));
+    build.onEnd((result) => {
+      for (const error of result.errors) {
+        const at = error.location;
+        // The shape the matcher parses: file:line:col: error: message.
+        if (at) console.log(`${at.file}:${at.line}:${at.column}: error: ${error.text}`);
+        else console.log(`build.mjs:1:1: error: ${error.text}`);
+      }
+      console.log("[watch] build finished");
+    });
+  },
+};
+
 const options = {
   entryPoints: ["src/extension.ts"],
   outfile: "out/extension.js",
@@ -43,7 +68,7 @@ const options = {
   platform: "node",
   target: "node20",
   external: ["vscode"],
-  plugins: [preferCommonJs],
+  plugins: watch ? [preferCommonJs, watchMarkers] : [preferCommonJs],
   sourcemap: watch,
   minify,
   logLevel: "info",

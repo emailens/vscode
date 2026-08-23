@@ -89,7 +89,11 @@ Tests prove the mechanics — that diagnostics land on the right characters, tha
 a lightbulb produces an edit that repairs the file. They cannot tell you whether
 forty squiggles on a real campaign is useful or overwhelming, whether the
 preview reads correctly at your window size, or whether the hover says something
-worth reading. That is what this step is for.
+worth reading.
+
+[docs/MANUAL-TESTING.md](./docs/MANUAL-TESTING.md) is that pass, written down so
+it is the same pass every time. Press <kbd>F5</kbd>, work through it, then use
+the packaged extension on an email you actually care about.
 
 ## Publishing
 
