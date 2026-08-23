@@ -1,0 +1,33 @@
+# Changelog
+
+## 0.1.0 — unreleased
+
+First release. Requires `@emailens/engine` 0.10.2.
+
+### Added
+
+- **Linting as you type.** Every check `auditEmail()` runs — CSS compatibility across 21 clients, spam, accessibility, links, images, overflow, visual bugs, inbox preview, size, template variables — reported in the Problems panel on the characters that caused them. Audits are debounced 300ms and skipped when a content hash shows the text is unchanged, so saving or undoing whitespace costs nothing.
+
+- **A rule broken in twelve elements underlines twelve elements.** The engine records every occurrence of a finding, and each gets its own squiggle, capped by `emailens.maxOccurrencesPerRule` so one mistake can't fill the panel.
+
+- **One underline per problem, not per client.** The engine reports per client because a score is per client; six clients failing one declaration would stack six identical squiggles, so they collapse into a single finding naming them — `border-radius — not supported in Outlook (New), Outlook Classic; partial support in Yahoo Mail +2` — at the worst severity present.
+
+- **Per-client preview** (`Emailens: Open Preview to the Side`). Renders the email *transformed for a chosen client* rather than as the browser would show it: Gmail with `<style>` stripped, Outlook through the Word engine, Apple Mail through WebKit. Client picker, score chips worst-first, the client's own dark mode, re-rendering as you type without losing your scroll position.
+
+- **Preview containment.** The email renders in a bare `sandbox` iframe — no scripts, no same-origin — under a content security policy of `default-src 'none'`. Remote images are **off by default**, because an email's images are also its tracking pixels and previewing a campaign should not tell the sender you opened it.
+
+- **Quick Fixes** for what is mechanical: `http://` to `https://`, an empty `alt` on an image that has none, `lang` on `<html>`, a charset in `<head>`, `display:block` on an image. Where a repair needs judgement, the engine's snippet is offered to copy rather than applied; where the engine has no snippet, nothing is offered.
+
+- **Support hovers.** Hover a CSS property for the caniemail lookup in place — how many of the 21 clients support it, which drop it, which are partial.
+
+- **Emails split across files.** A local `<link rel="stylesheet">` is read and folded in before analysis, so linked CSS is actually checked — and a finding inside it is reported *in the stylesheet*, on its own line. Editing a stylesheet re-lints the emails that use it. A file with no `<html>` or `<body>` is treated as a fragment, and the checks that describe a whole email are suppressed for it.
+
+- **Project configuration.** `clients`, `skip` and `include` can be set in a `.emailensrc` or under an `emailens` key in `package.json`, and win over personal editor settings — a team's choices belong in the repo, next to the CI enforcing them.
+
+- **Status bar** showing the worst-scoring client, and `Emailens: Show Full Report` for per-client scores and the raw report.
+
+### Known limits
+
+- Positions describe the HTML that was analysed. MJML, Maizzle and React Email are compiled first, so those files lint as fragments without positions ([engine#7](https://github.com/emailens/engine/issues/7)).
+- Template includes (`{{> header }}`, `{% include %}`, `<mj-include>`) are not resolved — the extension does not run your template engine. Lint built output for a whole-email verdict.
+- An inline style anchors on the whole `style="…"` attribute rather than the individual declaration.

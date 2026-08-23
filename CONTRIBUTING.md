@@ -1,0 +1,135 @@
+# Contributing to the Emailens VS Code extension
+
+Contributions are welcome! Please [open an issue](https://github.com/emailens/vscode/issues) to discuss your idea before submitting a PR.
+
+Have a question or want to share how you're using Emailens? Start a thread in [GitHub Discussions](https://github.com/emailens/engine/discussions).
+
+## Getting Started
+
+```bash
+git clone https://github.com/emailens/vscode.git
+cd vscode
+npm install
+npm test          # bun test — the vscode-free core
+npm run build     # esbuild → out/extension.js
+npm run typecheck # tsc --noEmit
+```
+
+Press <kbd>F5</kbd> to launch an Extension Development Host with the extension loaded.
+
+> Until `@emailens/engine` 0.10.2 is published, link a local checkout:
+> `npm link ../engine`. The extension needs source positions, which 0.10.1 does
+> not have.
+
+## Architecture Overview
+
+The rule this codebase follows: **anything that can be written without the
+`vscode` module, is.** Editor integration is a thin mapping layer over pure
+functions, which is what makes the interesting parts testable against real
+emails without launching an editor.
+
+```
+src/
+├── extension.ts          # The only file that imports `vscode`
+├── report.ts             # AuditReport → findings (positions, severities, client merging)
+├── fixes.ts              # A finding → a concrete edit, or an engine snippet to copy
+├── hover.ts              # The property under the cursor → its support table
+├── sharded.ts            # Linked stylesheets and partials (see below)
+├── workspace-config.ts   # .emailensrc / package.json#emailens over editor settings
+├── preview/
+│   ├── content.ts        # The webview's markup — CSP, sandbox, escaping
+│   └── panel.ts          # Panel lifecycle and messaging
+└── __tests__/            # bun test, one file per module
+```
+
+### What each layer decides
+
+| Module | Question it answers |
+|---|---|
+| `report.ts` | What gets underlined, where, and with what message |
+| `fixes.ts` | Can this be repaired mechanically, and by editing which characters |
+| `sharded.ts` | Is this file a whole email, and where did this finding really come from |
+| `preview/content.ts` | What may the previewed email do (nothing, by default) |
+| `extension.ts` | Which VS Code API says all of that |
+
+### Findings, not diagnostics
+
+`toFindings()` expands and collapses in two directions at once. A property that
+breaks in twelve elements is one engine warning carrying twelve positions, and
+each becomes its own underline. The same property broken in six clients is six
+engine warnings at one position, and they collapse into one finding that names
+the clients — otherwise the editor stacks six identical squiggles on the same
+characters and buries the problem.
+
+### Emails split across files
+
+An email is usually not one file, so `sharded.ts` handles two cases:
+
+- A local `<link rel="stylesheet">` is folded into the HTML before analysis, and
+  the merge records where every stretch of the merged document came from, so a
+  finding in the stylesheet is reported in the stylesheet. Inlining shifts every
+  offset after the link, and `originOf()` undoes that.
+- A file with no `<html>` or `<body>` is a fragment. The checks that describe a
+  whole email are dropped for it, because they belong to the file that will
+  include it.
+
+Template includes are deliberately not resolved. Running someone's template
+engine is not this extension's job.
+
+## Testing
+
+Tests run the **real engine** against **real HTML** and assert on the source
+text at each position, not on line numbers:
+
+```ts
+const finding = findings().find((f) => f.code === "insecure-link");
+expect(underlined(finding)).toBe('href="http://example.com"');
+```
+
+A range that is off by one still looks plausible in a snapshot and is wrong in
+the editor. Two rules follow from that:
+
+1. **Fix tests apply the fix and re-audit.** An edit at the wrong offset still
+   produces text that reads fine; only re-auditing proves the finding is gone.
+2. **Preview tests assert containment**, not appearance — the sandbox
+   attributes, both CSP states, that a `<script>` in the email cannot escape the
+   `srcdoc`, and that the escaped email round-trips character for character.
+
+## How to add a Quick Fix
+
+1. Add an entry to `REPAIRS` in `src/fixes.ts`, keyed by the engine's rule name.
+   It receives the finding's slice of the document and returns an offset, a
+   length and replacement text.
+2. Return `undefined` rather than guessing. A fix that fights an explicit choice
+   — an image that already sets `display:inline` — is worse than no fix.
+3. Add a test that applies it to real HTML and re-audits.
+
+Only mechanical, unambiguous repairs belong there. Anything needing judgement —
+a table layout, VML for rounded corners — is a prompt for an AI fix, not a
+lightbulb.
+
+## PR Guidelines
+
+- One concern per PR.
+- `npm test`, `npm run typecheck` and `npm run build` all clean.
+- New behaviour comes with a test that would fail without it.
+- Say what you verified. "Tested in an Extension Development Host" is worth
+  writing down, because the VS Code layer is the part unit tests cannot reach.
+
+### Commit Convention
+
+Conventional commits, matching the other Emailens repos:
+
+```
+feat: add a hover for at-rules
+fix(preview): keep scroll position when the client changes
+chore: release 0.2.0
+```
+
+## Code of Conduct
+
+This project follows the [Contributor Covenant](./CODE_OF_CONDUCT.md).
+
+## License
+
+MIT — Copyright 2025 [Emailens](https://emailens.dev)

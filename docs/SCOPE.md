@@ -1,6 +1,8 @@
 # `emailens/vscode` — scope & brainstorm
 
-**Status:** draft for discussion. Nothing here is committed scope.
+**Status:** the original scoping document, kept as written for its reasoning.
+It is **not** a status page — M0 and M1 have since shipped, and
+[ROADMAP.md](../ROADMAP.md) tracks what is done and what is being considered.
 **Date:** 2026-08-22
 **Inputs reviewed:** `@emailens/engine` v0.10.1, `@emailens/cli` v0.4.0, `@emailens/mcp` v0.5.0, `emailens/action`, emailens.dev (public docs referenced from the READMEs).
 

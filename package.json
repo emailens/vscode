@@ -159,5 +159,9 @@
   "galleryBanner": {
     "color": "#1c1a16",
     "theme": "dark"
-  }
+  },
+  "bugs": {
+    "url": "https://github.com/emailens/vscode/issues"
+  },
+  "qna": "https://github.com/emailens/vscode/issues"
 }

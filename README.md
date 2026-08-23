@@ -7,6 +7,13 @@
 
 **The rendering linter for email, in your editor**
 
+[![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
+[![tests](https://img.shields.io/badge/tests-66%20passing-brightgreen)]()
+[![engine](https://img.shields.io/badge/%40emailens%2Fengine-0.10.2-informational)](https://github.com/emailens/engine)
+[![GitHub stars](https://img.shields.io/github/stars/emailens/vscode?style=flat)](https://github.com/emailens/vscode/stargazers)
+
+[Preview](#preview) · [Split Across Files](#emails-split-across-files) · [Quick Fixes](#quick-fixes) · [Settings](#settings) · [Roadmap](./ROADMAP.md) · [The State of Email CSS](https://emailens.dev/email-css/report)
+
 </div>
 
 Every other email preview shows you Chrome. This one shows you Outlook.
@@ -144,4 +151,19 @@ assert the sandbox, the CSP and the escaping.
 - [`@emailens/mcp`](https://github.com/emailens/mcp) — same checks for AI assistants
 - [emailens.dev](https://emailens.dev) — hosted previews and real screenshots
 
-MIT
+## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for the architecture and how the pieces
+are tested, and [ROADMAP.md](./ROADMAP.md) for what may come next.
+
+```bash
+npm install && npm test
+```
+
+## License
+
+MIT — Copyright 2025 [Emailens](https://emailens.dev)
+
+---
+
+If this saved you from an Outlook surprise, [a star](https://github.com/emailens/vscode) helps other email developers find it.
