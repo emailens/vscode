@@ -13,7 +13,7 @@
 [![engine](https://img.shields.io/badge/%40emailens%2Fengine-0.10.3-informational)](https://github.com/emailens/engine)
 [![GitHub stars](https://img.shields.io/github/stars/emailens/vscode?style=flat)](https://github.com/emailens/vscode/stargazers)
 
-[Preview](#preview) · [Split Across Files](#emails-split-across-files) · [MJML](#mjml) · [Quick Fixes](#quick-fixes) · [Settings](#settings) · [Roadmap](./ROADMAP.md) · [The State of Email CSS](https://emailens.dev/email-css/report)
+[Preview](#preview) · [Split Across Files](#emails-split-across-files) · [MJML](#mjml) · [Quick Fixes](#quick-fixes) · [Ignoring a Finding](#ignoring-a-finding) · [Settings](#settings) · [Roadmap](./ROADMAP.md) · [The State of Email CSS](https://emailens.dev/email-css/report)
 
 </div>
 
@@ -112,6 +112,46 @@ an empty `alt` on an image that has none, `lang` on `<html>`, a charset in
 `<head>`, `display:block` on an image. Where it needs judgement — VML for
 rounded corners, a table instead of flexbox — the engine's snippet is offered to
 copy rather than applied for you.
+
+## Ignoring a finding
+
+Sometimes the linter is wrong, or right and overruled. A deliberate `http://`
+link to a staging host, a `border-radius` on an element nobody reads in
+Outlook, a caniemail cell that lags reality. Turn it off where the decision was
+made:
+
+```html
+<!-- emailens-disable-next-line insecure-link -->
+<a href="http://staging.internal/preview">Preview</a>
+
+<a href="http://staging.internal/preview">Preview</a> <!-- emailens-disable-line insecure-link -->
+
+<!-- emailens-disable border-radius -->
+…
+<!-- emailens-enable -->
+
+<!-- emailens-disable-file no-unsubscribe-link -- transactional, not marketing -->
+```
+
+Name no rule and everything on that line is silenced. Anything after `--` is a
+reason, kept for the report and ignored otherwise. Rules are tracked
+independently, so `disable a`, `disable b`, `enable a` leaves `b` off. A
+`disable` with no `enable` runs to the end of the file.
+
+Inside a `<style>` block and in linked stylesheets, write it as a CSS comment —
+`/* emailens-disable-next-line border-radius */`. An HTML comment there is a
+syntax error. The lightbulb picks the right one for you: every finding offers
+**Ignore … on this line** below its repair.
+
+Findings that describe the whole email — no unsubscribe link, over Gmail's
+clipping limit — have no line to point at, so only `emailens-disable-file`
+reaches them, and the lightbulb offers that instead. The same is true of most
+findings in an `.mjml` template, whose positions live in the compiled output
+rather than your source.
+
+`Emailens: Show Full Report` counts what a file suppressed and names any
+directive that silenced nothing, because a stale disable comment outlives the
+problem it was written for and nothing else would ever mention it.
 
 ## What it reports
 

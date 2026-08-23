@@ -334,6 +334,152 @@ suite("the extension in a real editor", () => {
     }
   });
 
+  suite("turning a finding off from inside the file", () => {
+    // The escape hatch. Without one the only controls are "skip this whole
+    // category for the whole project" and "exclude this file", so a single
+    // disagreement costs a class of checks — and a panel you cannot silence is
+    // one people stop reading.
+
+    /** Wait for the diagnostics to settle after an edit that removes some. */
+    async function relintedTo(document: vscode.TextDocument, gone: string): Promise<void> {
+      await waitFor(() => !emailensDiagnostics(document.uri).some((d) => d.code === gone));
+    }
+
+    test("a disable-next-line comment removes exactly that finding", async () => {
+      const document = await openLinted("silence.html", EMAIL);
+      const before = emailensDiagnostics(document.uri);
+      assert.ok(before.some((d) => d.code === "insecure-link"));
+      const others = before.filter((d) => d.code !== "insecure-link").length;
+      assert.ok(others > 0, "nothing else to check survives");
+
+      const edit = new vscode.WorkspaceEdit();
+      edit.insert(
+        document.uri,
+        new vscode.Position(8, 0),
+        "  <!-- emailens-disable-next-line insecure-link -->\n",
+      );
+      assert.equal(await vscode.workspace.applyEdit(edit), true);
+      await relintedTo(document, "insecure-link");
+
+      const after = emailensDiagnostics(document.uri);
+      assert.equal(after.filter((d) => d.code === "insecure-link").length, 0);
+      // And only that one: a directive that quietly took the rest with it
+      // would be worse than none.
+      assert.equal(after.filter((d) => d.code !== "insecure-link").length, others);
+    });
+
+    test("a CSS comment works inside a style block, where an HTML one would not", async () => {
+      const document = await openLinted("silence-css.html", EMAIL);
+      assert.ok(emailensDiagnostics(document.uri).some((d) => d.code === "border-radius"));
+
+      const edit = new vscode.WorkspaceEdit();
+      edit.insert(
+        document.uri,
+        new vscode.Position(4, 0),
+        "    /* emailens-disable-next-line border-radius */\n",
+      );
+      assert.equal(await vscode.workspace.applyEdit(edit), true);
+      await relintedTo(document, "border-radius");
+      assert.equal(
+        emailensDiagnostics(document.uri).filter((d) => d.code === "border-radius").length,
+        0,
+      );
+    });
+
+    test("the Quick Fix writes a comment that actually silences the finding", async () => {
+      // The whole loop, end to end: the action is offered, its edit applies,
+      // and the finding it named is gone on the next lint. Anything less and
+      // the button appears to work.
+      const document = await openLinted("silence-fix.html", EMAIL);
+      const link = emailensDiagnostics(document.uri).find((d) => d.code === "insecure-link");
+      assert.ok(link);
+
+      const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+        "vscode.executeCodeActionProvider",
+        document.uri,
+        link!.range,
+      );
+      const ignore = actions?.find((a) => a.title === "Ignore insecure-link on this line");
+      assert.ok(ignore, "no ignore action was offered");
+      assert.ok(ignore!.edit);
+
+      assert.equal(await vscode.workspace.applyEdit(ignore!.edit!), true);
+      await relintedTo(document, "insecure-link");
+      assert.equal(
+        emailensDiagnostics(document.uri).filter((d) => d.code === "insecure-link").length,
+        0,
+      );
+      assert.match(document.getText(), /<!-- emailens-disable-next-line insecure-link -->/);
+    });
+
+    test("the Quick Fix inside a style block writes CSS, not HTML", async () => {
+      const document = await openLinted("silence-fix-css.html", EMAIL);
+      const radius = emailensDiagnostics(document.uri).find((d) => d.code === "border-radius");
+      assert.ok(radius);
+
+      const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+        "vscode.executeCodeActionProvider",
+        document.uri,
+        radius!.range,
+      );
+      const ignore = actions?.find((a) => a.title.startsWith("Ignore border-radius"));
+      assert.ok(ignore?.edit);
+
+      assert.equal(await vscode.workspace.applyEdit(ignore!.edit!), true);
+      await relintedTo(document, "border-radius");
+      // An HTML comment here is a CSS syntax error: the fix would break the
+      // file it was inserted to repair.
+      assert.match(document.getText(), /\/\* emailens-disable-next-line border-radius \*\//);
+      assert.equal(
+        emailensDiagnostics(document.uri).filter((d) => d.code === "border-radius").length,
+        0,
+      );
+    });
+
+    test("a finding with no position is silenced by disable-file, and offered that", async () => {
+      // Document-level rules sit at 0,0 and have no line to point at, so the
+      // line-scoped comment cannot reach them and the action must not pretend
+      // otherwise.
+      const document = await openLinted("silence-doc.html", EMAIL);
+      const doc = emailensDiagnostics(document.uri).find((d) => d.range.isEmpty);
+      assert.ok(doc, "no positionless finding in the fixture");
+      const rule = String(doc!.code);
+
+      const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+        "vscode.executeCodeActionProvider",
+        document.uri,
+        doc!.range,
+      );
+      const ignore = actions?.find((a) => a.title === `Ignore ${rule} in this file`);
+      assert.ok(ignore?.edit, `no file-scoped ignore offered for ${rule}`);
+
+      assert.equal(await vscode.workspace.applyEdit(ignore!.edit!), true);
+      await relintedTo(document, rule);
+      assert.equal(emailensDiagnostics(document.uri).filter((d) => String(d.code) === rule).length, 0);
+    });
+
+    test("removing the comment brings the finding back", async () => {
+      // Suppression is a property of the text, not a decision remembered
+      // somewhere. Deleting the comment has to undo it on the next lint.
+      const document = await openLinted("silence-undo.html", EMAIL);
+      const edit = new vscode.WorkspaceEdit();
+      edit.insert(
+        document.uri,
+        new vscode.Position(8, 0),
+        "  <!-- emailens-disable-next-line insecure-link -->\n",
+      );
+      await vscode.workspace.applyEdit(edit);
+      await relintedTo(document, "insecure-link");
+
+      const undo = new vscode.WorkspaceEdit();
+      undo.delete(document.uri, new vscode.Range(8, 0, 9, 0));
+      assert.equal(await vscode.workspace.applyEdit(undo), true);
+      await waitFor(() =>
+        emailensDiagnostics(document.uri).some((d) => d.code === "insecure-link"),
+      );
+    });
+  });
+
   test("a document too large to analyse is skipped, not crashed on", async () => {
     // The engine refuses past 2MB; the extension has to notice rather than
     // throw inside an event handler and stop linting everything else. It also
