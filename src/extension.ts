@@ -2,6 +2,8 @@ import * as vscode from "vscode";
 import { auditEmail, EMAIL_CLIENTS, MAX_HTML_SIZE } from "@emailens/engine";
 import type { AuditOptions, AuditReport } from "@emailens/engine";
 import { toFindings, worstClient, type Finding } from "./report";
+import * as preview from "./preview/panel";
+import { repairFor, snippetFor, type Edit } from "./fixes";
 
 /** How long the document must sit still before we re-lint it. */
 const DEBOUNCE_MS = 300;
@@ -31,15 +33,37 @@ export function activate(context: vscode.ExtensionContext) {
       if (editor) lint(editor.document);
     }),
     vscode.commands.registerCommand("emailens.showReport", showReport),
+    vscode.commands.registerCommand("emailens.preview", () => {
+      const editor = vscode.window.activeTextEditor;
+      if (editor && shouldLint(editor.document)) preview.open(editor.document, context);
+      else void vscode.window.showInformationMessage("Emailens: open an email to preview it.");
+    }),
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (config().get<string>("run") !== "onSave") schedule(e.document);
     }),
     vscode.workspace.onDidSaveTextDocument(lint),
     vscode.workspace.onDidOpenTextDocument(lint),
     vscode.workspace.onDidCloseTextDocument(forget),
-    vscode.window.onDidChangeActiveTextEditor(() => updateStatus()),
+    vscode.window.onDidChangeActiveTextEditor((editor) => {
+      updateStatus();
+      // The preview follows the front-most email rather than pinning to the one
+      // it was opened from — switching files and seeing the old preview is a
+      // quiet way to look at the wrong render.
+      if (editor && shouldLint(editor.document)) preview.follow(editor.document);
+    }),
+    vscode.languages.registerCodeActionsProvider(
+      { language: "html" },
+      new EmailensFixes(),
+      { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] },
+    ),
+    vscode.commands.registerCommand("emailens.copySnippet", async (snippet: string) => {
+      await vscode.env.clipboard.writeText(snippet);
+      void vscode.window.showInformationMessage("Emailens: fix snippet copied.");
+    }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration("emailens")) relintOpenDocuments();
+      if (!e.affectsConfiguration("emailens")) return;
+      relintOpenDocuments();
+      if (preview.isOpen()) preview.render(true);
     }),
   );
 
@@ -48,6 +72,7 @@ export function activate(context: vscode.ExtensionContext) {
 
 export function deactivate() {
   for (const timer of timers.values()) clearTimeout(timer);
+  preview.dispose();
 }
 
 function config() {
@@ -117,6 +142,7 @@ function lint(document: vscode.TextDocument) {
   reports.set(key, report);
   diagnostics.set(document.uri, toDiagnostics(document, report));
   updateStatus();
+  if (preview.previewing() === document) preview.render();
 }
 
 function forget(document: vscode.TextDocument) {
@@ -228,4 +254,77 @@ function cheapHash(text: string): string {
     hash = Math.imul(hash, 0x01000193);
   }
   return (hash >>> 0).toString(36);
+}
+
+/**
+ * Quick Fixes for the findings that have a mechanical repair.
+ *
+ * A diagnostic carries the rule as its code and the exact characters as its
+ * range, so a repair is computed against the document text and offered as a
+ * real edit. Findings that need judgement get their snippet offered for
+ * copying instead of being applied silently.
+ */
+class EmailensFixes implements vscode.CodeActionProvider {
+  provideCodeActions(
+    document: vscode.TextDocument,
+    range: vscode.Range | vscode.Selection,
+    context: vscode.CodeActionContext,
+  ): vscode.CodeAction[] {
+    const actions: vscode.CodeAction[] = [];
+    const text = document.getText();
+
+    for (const diagnostic of context.diagnostics) {
+      if (!String(diagnostic.source ?? "").startsWith("emailens")) continue;
+      if (!diagnostic.range.intersection(range)) continue;
+
+      const rule = String(diagnostic.code ?? "");
+      const loc = {
+        line: diagnostic.range.start.line + 1,
+        column: diagnostic.range.start.character + 1,
+        endLine: diagnostic.range.end.line + 1,
+        endColumn: diagnostic.range.end.character + 1,
+        offset: document.offsetAt(diagnostic.range.start),
+        length:
+          document.offsetAt(diagnostic.range.end) - document.offsetAt(diagnostic.range.start),
+      };
+
+      const repair = repairFor(text, rule, loc);
+      if (repair) actions.push(editAction(document, diagnostic, repair));
+
+      // The client this was reported for, recovered from the source label the
+      // diagnostic carries: `emailens(gmail-web)`.
+      const client = /emailens\(([^)\s]+)/.exec(String(diagnostic.source))?.[1];
+      const snippet = client ? snippetFor(rule, client) : undefined;
+      if (snippet) {
+        const action = new vscode.CodeAction(
+          `Copy fix: ${snippet.description}`,
+          vscode.CodeActionKind.QuickFix,
+        );
+        action.command = {
+          command: "emailens.copySnippet",
+          title: "Copy fix snippet",
+          arguments: [snippet.snippet],
+        };
+        action.diagnostics = [diagnostic];
+        actions.push(action);
+      }
+    }
+
+    return actions;
+  }
+}
+
+function editAction(
+  document: vscode.TextDocument,
+  diagnostic: vscode.Diagnostic,
+  repair: Edit,
+): vscode.CodeAction {
+  const action = new vscode.CodeAction(repair.title, vscode.CodeActionKind.QuickFix);
+  action.diagnostics = [diagnostic];
+  action.isPreferred = true;
+  action.edit = new vscode.WorkspaceEdit();
+  const start = document.positionAt(repair.offset);
+  const end = document.positionAt(repair.offset + repair.length);
+  action.edit.replace(document.uri, new vscode.Range(start, end), repair.newText);
+  return action;
 }

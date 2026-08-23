@@ -1,6 +1,6 @@
 {
   "name": "emailens",
-  "displayName": "Emailens — Email Rendering Linter",
+  "displayName": "Emailens \u2014 Email Rendering Linter",
   "description": "See which email clients your HTML breaks in, while you write it. 250+ CSS properties across 21 clients, offline.",
   "version": "0.1.0",
   "publisher": "emailens",
@@ -10,15 +10,32 @@
     "url": "git+https://github.com/emailens/vscode.git"
   },
   "homepage": "https://emailens.dev",
-  "categories": ["Linters", "Programming Languages"],
-  "keywords": ["email", "html-email", "outlook", "gmail", "css", "linter"],
+  "categories": [
+    "Linters",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "email",
+    "html-email",
+    "outlook",
+    "gmail",
+    "css",
+    "linter"
+  ],
   "engines": {
     "vscode": "^1.90.0"
   },
   "main": "./out/extension.js",
-  "activationEvents": ["onLanguage:html"],
+  "activationEvents": [
+    "onLanguage:html"
+  ],
   "contributes": {
     "commands": [
+      {
+        "command": "emailens.preview",
+        "title": "Emailens: Open Preview to the Side",
+        "icon": "$(open-preview)"
+      },
       {
         "command": "emailens.lintDocument",
         "title": "Emailens: Lint This Email"
@@ -26,6 +43,11 @@
       {
         "command": "emailens.showReport",
         "title": "Emailens: Show Full Report"
+      },
+      {
+        "command": "emailens.copySnippet",
+        "title": "Emailens: Copy Fix Snippet",
+        "enablement": "false"
       }
     ],
     "configuration": {
@@ -38,19 +60,29 @@
         },
         "emailens.include": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["**/*.html", "**/*.htm"],
-          "markdownDescription": "Glob patterns to lint. Keeps the linter out of HTML that isn't email — set this to e.g. `emails/**/*.html` for a mixed repo."
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/*.html",
+            "**/*.htm"
+          ],
+          "markdownDescription": "Glob patterns to lint. Keeps the linter out of HTML that isn't email \u2014 set this to e.g. `emails/**/*.html` for a mixed repo."
         },
         "emailens.run": {
           "type": "string",
-          "enum": ["onType", "onSave"],
+          "enum": [
+            "onType",
+            "onSave"
+          ],
           "default": "onType",
           "description": "When to re-lint."
         },
         "emailens.clients": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "markdownDescription": "Client IDs to report on. Empty means all 21. Run `Emailens: Show Full Report` to see the list."
         },
@@ -58,7 +90,18 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["spam", "links", "accessibility", "images", "compatibility", "inboxPreview", "size", "templateVariables", "overflow", "visual"]
+            "enum": [
+              "spam",
+              "links",
+              "accessibility",
+              "images",
+              "compatibility",
+              "inboxPreview",
+              "size",
+              "templateVariables",
+              "overflow",
+              "visual"
+            ]
           },
           "default": [],
           "description": "Checks to skip."
@@ -67,8 +110,27 @@
           "type": "number",
           "default": 20,
           "markdownDescription": "A single broken rule can occur in dozens of elements. Underline at most this many of them per rule, so one mistake doesn't fill the Problems panel."
+        },
+        "emailens.preview.defaultClient": {
+          "type": "string",
+          "default": "gmail-web",
+          "markdownDescription": "Client the preview opens on. Run `Emailens: Show Full Report` to see the IDs."
+        },
+        "emailens.preview.loadRemoteImages": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Load images hosted elsewhere in the preview. **Off by default**: an email's images include its tracking pixels, so previewing one would tell the sender you opened it."
         }
       }
+    },
+    "menus": {
+      "editor/title": [
+        {
+          "command": "emailens.preview",
+          "when": "editorLangId == html",
+          "group": "navigation"
+        }
+      ]
     }
   },
   "scripts": {

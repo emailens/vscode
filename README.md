@@ -12,9 +12,30 @@ checks — offline, no account, no network.
 
 ## Status
 
-**M0 — diagnostics.** Linting as you type, findings placed on the line that
-caused them, worst-client score in the status bar. Preview, quick fixes and
-hosted screenshots are next; see [docs/SCOPE.md](docs/SCOPE.md) for the plan.
+**M1 — preview and fixes.** Linting as you type, a live per-client preview,
+Quick Fixes for the mechanical problems, worst-client score in the status bar.
+Hosted screenshots, share links and AI fixes are next; see
+[docs/SCOPE.md](docs/SCOPE.md) for the plan.
+
+## Preview
+
+`Emailens: Open Preview to the Side` renders the email **transformed for a
+chosen client** — Gmail's stripped `<style>`, Outlook's Word engine, Apple
+Mail's WebKit — not the browser's idea of it. Pick a client from the dropdown or
+the score chips, toggle the client's dark mode, and it re-renders as you type.
+
+Remote images are **off by default**: an email's images are also its tracking
+pixels, and previewing a campaign shouldn't tell the sender you opened it. The
+email renders in a sandbox with no scripts and no same-origin access, under a
+content security policy that blocks every other network request.
+
+## Quick Fixes
+
+Where a repair is mechanical, the lightbulb applies it: `http://` to `https://`,
+an empty `alt` on an image that has none, `lang` on `<html>`, a charset in
+`<head>`, `display:block` on an image. Where it needs judgement — VML for
+rounded corners, a table instead of flexbox — the engine's snippet is offered to
+copy rather than applied for you.
 
 ## What it reports
 
@@ -45,9 +66,12 @@ engine records every occurrence, and each gets its own squiggle.
 | `emailens.clients` | all 21 | Client IDs to report on |
 | `emailens.skip` | none | Checks to omit |
 | `emailens.maxOccurrencesPerRule` | `20` | So one mistake can't fill the Problems panel |
+| `emailens.preview.defaultClient` | `gmail-web` | Client the preview opens on |
+| `emailens.preview.loadRemoteImages` | `false` | Loading an email's images fires its tracking pixels |
 
 ## Commands
 
+- **Emailens: Open Preview to the Side** — also the icon in the editor title bar
 - **Emailens: Lint This Email**
 - **Emailens: Show Full Report** — per-client scores and the raw report, also on the status bar
 
@@ -62,10 +86,12 @@ npm test           # bun test — the report layer, against the real engine
 
 Press <kbd>F5</kbd> in VS Code to launch an Extension Development Host.
 
-The linting logic lives in `src/report.ts`, which imports no `vscode` API: it
-turns an engine report into plain findings, so it can be tested against real
-emails without an editor. `src/extension.ts` maps those onto VS Code's
-diagnostics.
+`src/report.ts`, `src/fixes.ts` and `src/preview/content.ts` import no `vscode`
+API: they turn an engine report into plain findings, edits and markup, so they
+can be tested against real emails without an editor. `src/extension.ts` maps
+those onto diagnostics, code actions and a webview. The fix tests apply each
+repair to real text and re-audit to prove the finding is gone; the preview tests
+assert the sandbox, the CSP and the escaping.
 
 > **Note:** this requires `@emailens/engine` 0.10.2, which is not on npm yet.
 > Until it is, link a local checkout: `npm link ../engine`.
