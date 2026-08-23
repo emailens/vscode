@@ -446,4 +446,5 @@ suite("MJML templates in a real editor", () => {
     assert.equal(found.length, 1, `expected one diagnostic, got ${found.length}`);
     assert.match(found[0].message, /mjml/i);
   });
+
 });

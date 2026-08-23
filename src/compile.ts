@@ -28,6 +28,7 @@
  * underline on the wrong characters reads as a fact, and is worse than no
  * underline at all.
  */
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -38,10 +39,19 @@ export type Format = "html" | "mjml";
 /** How long a compile may take before we stop waiting for it. */
 export const COMPILE_TIMEOUT_MS = 10_000;
 
-/** The npm package each format needs, and what to tell someone who lacks it. */
-const COMPILERS: Record<Exclude<Format, "html">, { module: string; install: string }> = {
-  mjml: { module: "mjml", install: "npm install --save-dev mjml" },
+/** The package each format needs. */
+const COMPILERS: Record<Exclude<Format, "html">, { module: string }> = {
+  mjml: { module: "mjml" },
 };
+
+/** How each package manager spells "add this as a dev dependency". */
+const ADD_COMMAND: Array<{ lockfile: string; command: (pkg: string) => string }> = [
+  { lockfile: "bun.lock", command: (p) => `bun add --dev ${p}` },
+  { lockfile: "bun.lockb", command: (p) => `bun add --dev ${p}` },
+  { lockfile: "pnpm-lock.yaml", command: (p) => `pnpm add -D ${p}` },
+  { lockfile: "yarn.lock", command: (p) => `yarn add --dev ${p}` },
+  { lockfile: "package-lock.json", command: (p) => `npm install --save-dev ${p}` },
+];
 
 /** What format is this file? */
 export function formatOf(filePath: string): Format {
@@ -92,9 +102,20 @@ export function resolveCompiler(workspaceRoot: string, format: Format): string |
   }
 }
 
-/** The install command for a format's compiler. */
-export function installHint(format: Exclude<Format, "html">): string {
-  return COMPILERS[format].install;
+/**
+ * How to install a format's compiler, in the package manager this workspace
+ * actually uses. Telling a bun project to run `npm install` invites a second
+ * lockfile, which is a worse problem than the one being solved. npm is the
+ * fallback when no lockfile says otherwise.
+ */
+export function installHint(format: Exclude<Format, "html">, workspaceRoot?: string): string {
+  const pkg = COMPILERS[format].module;
+  if (workspaceRoot) {
+    for (const { lockfile, command } of ADD_COMMAND) {
+      if (existsSync(join(workspaceRoot, lockfile))) return command(pkg);
+    }
+  }
+  return `npm install --save-dev ${pkg}`;
 }
 
 /**
@@ -119,7 +140,7 @@ export async function compileInWorkspace(
       ok: false,
       reason: "missing",
       message: `${COMPILERS[format].module} is not installed in this workspace, so this file cannot be compiled for analysis.`,
-      install: COMPILERS[format].install,
+      install: installHint(format, workspaceRoot),
     };
   }
 

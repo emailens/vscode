@@ -5,7 +5,7 @@ import { toFindings, worstClient, type Finding } from "./report";
 import * as preview from "./preview/panel";
 import { repairFor, snippetFor, type Edit } from "./fixes";
 import { declarationAt, supportMarkdown } from "./hover";
-import { compileInWorkspace, formatOf, installHint, locateInSource, type Format } from "./compile";
+import { compileInWorkspace, formatOf, locateInSource, type Format } from "./compile";
 import {
   findStylesheetLinks,
   inlineStylesheets,
@@ -487,7 +487,7 @@ async function compileForAnalysis(
 
   const message =
     result.reason === "missing"
-      ? `${result.message} Install it with \`${installHint(format)}\`.`
+      ? `${result.message} Install it with \`${result.install}\`.`
       : result.message;
   setSingleDiagnostic(
     document,

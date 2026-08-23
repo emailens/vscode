@@ -159,10 +159,10 @@ you are already in, and agreeing with the squiggles.
 ## Development
 
 ```bash
-npm install
-npm run build      # esbuild bundle -> out/extension.js
-npm run typecheck
-npm test           # bun test — the report layer, against the real engine
+bun install
+bun run build      # esbuild bundle -> out/extension.js
+bun run typecheck
+bun test src/__tests__   # the report layer, against the real engine
 ```
 
 Press <kbd>F5</kbd> in VS Code to launch an Extension Development Host.
@@ -175,8 +175,9 @@ those onto diagnostics, code actions and a webview. The fix tests apply each
 repair to real text and re-audit to prove the finding is gone; the preview tests
 assert the sandbox, the CSP and the escaping.
 
-> **Note:** this requires `@emailens/engine` 0.10.2, which is not on npm yet.
-> Until it is, link a local checkout: `npm link ../engine`.
+> **Note:** this requires `@emailens/engine` 0.10.2, which is not on npm yet, so
+> `bun install` cannot resolve it. Until it is published, link a local checkout:
+> `bun link` in the engine, then `bun link @emailens/engine` here.
 
 ## Related
 
@@ -191,7 +192,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the architecture and how the pieces
 are tested, and [ROADMAP.md](./ROADMAP.md) for what may come next.
 
 ```bash
-npm install && npm test
+bun install && bun test src/__tests__
 ```
 
 ## License

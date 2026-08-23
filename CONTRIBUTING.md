@@ -9,22 +9,27 @@ Have a question or want to share how you're using Emailens? Start a thread in [G
 ```bash
 git clone https://github.com/emailens/vscode.git
 cd vscode
-npm install
-npm test              # bun test — the vscode-free core
-npm run test:integration  # a real VS Code, loading the real extension
-npm run build         # esbuild → out/extension.js
-npm run typecheck     # tsc --noEmit
+bun install
+bun test src/__tests__       # the vscode-free core, and the real MJML
+bun run test:integration     # a real VS Code, loading the real extension
+bun run build                # esbuild → out/extension.js
+bun run typecheck            # tsc --noEmit
 ```
 
 `test:integration` downloads VS Code the first time (~330 MB, cached in
 `.vscode-test/`) and needs a display — on a headless machine, prefix it with
 `xvfb-run -a`.
 
+**bun, not npm**, matching the other Emailens repos. There is no `bun.lock`
+committed yet: `@emailens/engine` 0.10.2 is unpublished, so a clean resolve is
+impossible until it lands. Everything else resolves — verified — and the
+lockfile gets generated with the first install after the engine ships.
+
 Press <kbd>F5</kbd> to launch an Extension Development Host with the extension loaded.
 
-> Until `@emailens/engine` 0.10.2 is published, link a local checkout:
-> `npm link ../engine`. The extension needs source positions, which 0.10.1 does
-> not have.
+> Until `@emailens/engine` 0.10.2 is published, link a local checkout: `bun
+> link` in the engine, then `bun link @emailens/engine` here. The extension
+> needs source positions and `caveatApplies`, which 0.10.1 does not have.
 
 ## Architecture Overview
 
@@ -163,8 +168,8 @@ lightbulb.
 ## PR Guidelines
 
 - One concern per PR.
-- `npm test`, `npm run typecheck` and `npm run build` all clean.
-- `npm run test:integration` too, for anything touching activation, diagnostics,
+- `bun test src/__tests__`, `bun run typecheck` and `bun run build` all clean.
+- `bun run test:integration` too, for anything touching activation, diagnostics,
   code actions, hovers or the preview panel.
 - New behaviour comes with a test that would fail without it.
 - Say what you verified.

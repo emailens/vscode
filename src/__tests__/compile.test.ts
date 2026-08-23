@@ -73,10 +73,17 @@ describe("resolving the workspace's compiler", () => {
   });
 
   test("does not fall back to our own node_modules", () => {
-    // The decisive case, and the reason resolution is anchored at the
-    // workspace's package.json: this repo has mjml installed and the test
-    // workspace does not, so a resolver anchored in the wrong place would
-    // still find one and lint against a version the project never chose.
+    // The reason resolution is anchored at the workspace's package.json: this
+    // repo has mjml installed and `bare` does not, so a resolver anchored at
+    // this file would still find one and lint against a version the project
+    // never chose.
+    //
+    // What this does *not* claim is that a parent directory can never supply
+    // the compiler — Node walks upward, and that is how a monorepo hoisting
+    // mjml to its root is meant to work. `bare` lives in the system temp
+    // directory precisely so no ancestor of it has one. (At runtime the
+    // question is moot: the published extension is a single bundled file with
+    // no node_modules of its own.)
     expect(resolveCompiler(bare, "mjml")).toBeUndefined();
   });
 
@@ -154,7 +161,34 @@ describe("compiling, against the real MJML", () => {
     if (result.ok) return;
     expect(result.reason).toBe("missing");
     expect(result.message).toContain("mjml");
-    expect(result.install).toBe(installHint("mjml"));
+    expect(result.install).toBe("npm install --save-dev mjml");
+  });
+
+  test("the install command matches the package manager the workspace uses", async () => {
+    // Telling a bun project to run `npm install` earns it a second lockfile,
+    // which is a worse problem than the missing compiler.
+    const cases: Array<[string, string]> = [
+      ["bun.lock", "bun add --dev mjml"],
+      ["bun.lockb", "bun add --dev mjml"],
+      ["pnpm-lock.yaml", "pnpm add -D mjml"],
+      ["yarn.lock", "yarn add --dev mjml"],
+      ["package-lock.json", "npm install --save-dev mjml"],
+    ];
+    for (const [lockfile, command] of cases) {
+      const dir = mkdtempSync(join(tmpdir(), "emailens-pm-"));
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
+      writeFileSync(join(dir, lockfile), "");
+      expect([lockfile, installHint("mjml", dir)]).toEqual([lockfile, command]);
+      const result = await compileInWorkspace(MJML(), "mjml", dir);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.install).toBe(command);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("npm is the fallback when nothing says otherwise", () => {
+    expect(installHint("mjml", bare)).toBe("npm install --save-dev mjml");
+    expect(installHint("mjml")).toBe("npm install --save-dev mjml");
   });
 
   test("a compiler that never returns does not hang the editor", async () => {
