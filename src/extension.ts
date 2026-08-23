@@ -5,6 +5,7 @@ import { toFindings, worstClient, type Finding } from "./report";
 import * as preview from "./preview/panel";
 import { repairFor, snippetFor, type Edit } from "./fixes";
 import { declarationAt, supportMarkdown } from "./hover";
+import { compileInWorkspace, formatOf, installHint, locateInSource, type Format } from "./compile";
 import {
   findStylesheetLinks,
   inlineStylesheets,
@@ -31,6 +32,13 @@ let output: vscode.OutputChannel;
 
 /** Last report per document, so commands don't have to re-run the audit. */
 const reports = new Map<string, AuditReport>();
+/**
+ * The HTML actually analysed for a document, when that is not the document's
+ * own text — the compiled output of an MJML or Maizzle source. The preview
+ * renders this rather than the template, and an entry is absent while a
+ * template does not compile.
+ */
+const compiled = new Map<string, string>();
 /** Content hash per document, so an edit that changes nothing costs nothing. */
 const hashes = new Map<string, string>();
 const timers = new Map<string, NodeJS.Timeout>();
@@ -42,6 +50,12 @@ export function activate(context: vscode.ExtensionContext) {
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   status.command = "emailens.showReport";
   output = vscode.window.createOutputChannel("Emailens");
+  // A compiled template previews as its output, not as its source.
+  preview.useSource((document) =>
+    formatOf(document.uri.fsPath, document.getText()) === "html"
+      ? document.getText()
+      : compiled.get(document.uri.toString()),
+  );
 
   context.subscriptions.push(
     diagnostics,
@@ -52,10 +66,18 @@ export function activate(context: vscode.ExtensionContext) {
       if (editor) void lint(editor.document);
     }),
     vscode.commands.registerCommand("emailens.showReport", showReport),
-    vscode.commands.registerCommand("emailens.preview", () => {
+    vscode.commands.registerCommand("emailens.preview", async () => {
       const editor = vscode.window.activeTextEditor;
-      if (editor && shouldLint(editor.document)) preview.open(editor.document, context);
-      else void vscode.window.showInformationMessage("Emailens: open an email to preview it.");
+      if (!editor || !shouldLint(editor.document)) {
+        void vscode.window.showInformationMessage("Emailens: open an email to preview it.");
+        return;
+      }
+      // A framework template is compiled on the lint path. Run it first so the
+      // preview has an email to show rather than an empty panel.
+      if (formatOf(editor.document.uri.fsPath, editor.document.getText()) !== "html") {
+        await lint(editor.document);
+      }
+      preview.open(editor.document, context);
     }),
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (config().get<string>("run") !== "onSave") schedule(e.document);
@@ -185,7 +207,12 @@ async function readProjectConfig(
 /** Is this a document we lint? HTML, matching one of the configured globs. */
 function shouldLint(document: vscode.TextDocument): boolean {
   if (!config().get<boolean>("enable", true)) return false;
-  if (document.languageId !== "html") return false;
+  // VS Code has no built-in MJML language, so an `.mjml` file arrives as xml or
+  // plaintext depending on what else the user has installed. The extension is
+  // the reliable signal.
+  if (document.languageId !== "html" && !document.uri.path.toLowerCase().endsWith(".mjml")) {
+    return false;
+  }
   if (document.uri.scheme !== "file" && document.uri.scheme !== "untitled") return false;
 
   const patterns = settingsFor(document).include;
@@ -231,13 +258,33 @@ async function lint(document: vscode.TextDocument) {
     return;
   }
 
-  // An email is often assembled from several files: the CSS behind a <link>
-  // that a build step inlines, the markup split into partials. Both change what
-  // it means to lint this one file.
-  const merged = config().get<boolean>("resolveStylesheetLinks", true)
-    ? await withStylesheets(document, text)
-    : { html: text, segments: [{ start: 0, end: text.length, sourceStart: 0 }] as Segment[] };
-  const fragment = isFragment(text);
+  // MJML and Maizzle sources are compiled before the engine sees them, using
+  // the workspace's own compiler. Everything downstream then works on HTML the
+  // author did not write, which is why positions are handled differently.
+  const format = formatOf(document.uri.fsPath, text);
+  let merged: { html: string; segments: Segment[] };
+
+  if (format === "html") {
+    // An email is often assembled from several files: the CSS behind a <link>
+    // that a build step inlines, the markup split into partials. Both change
+    // what it means to lint this one file.
+    merged = config().get<boolean>("resolveStylesheetLinks", true)
+      ? await withStylesheets(document, text)
+      : { html: text, segments: [{ start: 0, end: text.length, sourceStart: 0 }] as Segment[] };
+  } else {
+    const html = await compileForAnalysis(document, text, format);
+    if (!html) {
+      compiled.delete(key);
+      if (preview.previewing() === document) preview.render(true);
+      return;
+    }
+    compiled.set(key, html);
+    merged = { html, segments: [] };
+  }
+
+  // A compiled template is judged on its output, which is a whole document
+  // even when the source is a partial.
+  const fragment = isFragment(merged.html);
   const skip = [...(settingsFor(document).skip ?? [])];
   if (fragment) skip.push(...FRAGMENT_SKIP);
 
@@ -253,7 +300,7 @@ async function lint(document: vscode.TextDocument) {
   }
 
   reports.set(key, report);
-  await publish(document, report, merged.segments, fragment);
+  await publish(document, report, merged.segments, fragment, format);
   updateStatus();
   if (preview.previewing() === document) preview.render();
 }
@@ -276,6 +323,7 @@ function forget(document: vscode.TextDocument) {
   timers.delete(key);
   hashes.delete(key);
   reports.delete(key);
+  compiled.delete(key);
   diagnostics.delete(document.uri);
 }
 
@@ -320,11 +368,17 @@ async function publish(
   report: AuditReport,
   segments: Segment[],
   fragment: boolean,
+  format: Format = "html",
 ) {
   const findings = toFindings(report, {
     clients: settingsFor(document).clients,
     maxOccurrencesPerRule: config().get<number>("maxOccurrencesPerRule", 20),
   });
+
+  if (format !== "html") {
+    publishCompiled(document, findings, fragment, format);
+    return;
+  }
 
   const byFile = new Map<string, vscode.Diagnostic[]>();
   const uris = new Map<string, vscode.Uri>();
@@ -381,6 +435,117 @@ async function publish(
     if (!byFile.has(key) && key !== own) diagnostics.delete(vscode.Uri.parse(key));
   }
   published.set(own, [...byFile.keys()]);
+}
+
+/**
+ * Compile a framework source with the workspace's own compiler, reporting the
+ * failure in the Problems panel rather than swallowing it.
+ *
+ * Returns the HTML, or undefined when there is nothing to analyse — in which
+ * case the reason is already on screen. A template that will not compile is
+ * the most important thing the extension can tell you about it, so it replaces
+ * the diagnostics rather than leaving a stale set behind.
+ */
+async function compileForAnalysis(
+  document: vscode.TextDocument,
+  text: string,
+  format: Exclude<Format, "html">,
+): Promise<string | undefined> {
+  const root = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath;
+  if (!root) {
+    setSingleDiagnostic(
+      document,
+      `Open the folder containing this ${format} template so its compiler can be found.`,
+      vscode.DiagnosticSeverity.Information,
+    );
+    return undefined;
+  }
+
+  const result = await compileInWorkspace(text, format, root);
+  if (result.ok) return result.html;
+
+  const message =
+    result.reason === "missing"
+      ? `${result.message} Install it with \`${installHint(format)}\`.`
+      : result.message;
+  setSingleDiagnostic(
+    document,
+    message,
+    result.reason === "missing"
+      ? vscode.DiagnosticSeverity.Information
+      : vscode.DiagnosticSeverity.Error,
+    result.line,
+  );
+  output.appendLine(`[${new Date().toISOString()}] ${document.uri.fsPath}: ${result.message}`);
+  return undefined;
+}
+
+/** Replace a document's diagnostics with one entry, on `line` if we have one. */
+function setSingleDiagnostic(
+  document: vscode.TextDocument,
+  message: string,
+  severity: vscode.DiagnosticSeverity,
+  line?: number,
+) {
+  const at = line && line >= 1 && line <= document.lineCount ? line - 1 : 0;
+  const diagnostic = new vscode.Diagnostic(document.lineAt(at).range, message, severity);
+  diagnostic.source = "emailens";
+  diagnostics.set(document.uri, [diagnostic]);
+  published.set(document.uri.toString(), [document.uri.toString()]);
+}
+
+/**
+ * Publish findings for a source that was compiled before analysis.
+ *
+ * The positions in the report describe generated HTML the author never wrote,
+ * so they are thrown away rather than translated by guesswork. A finding is
+ * placed where its property occurs exactly once in the source, and reported
+ * against the file otherwise — with the reason said out loud, so nobody
+ * mistakes "no position" for "no problem".
+ */
+function publishCompiled(
+  document: vscode.TextDocument,
+  findings: Finding[],
+  fragment: boolean,
+  format: Exclude<Format, "html">,
+) {
+  const source = document.getText();
+  const list: vscode.Diagnostic[] = [];
+  // Occurrences of one rule collapse: they were distinct positions in the
+  // generated HTML, and here they would be the same position repeated.
+  const seen = new Set<string>();
+
+  for (const finding of findings) {
+    if (fragment && isDocumentLevelRule(finding.code)) continue;
+    const key = `${finding.code}:${finding.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const at = locateInSource(source, finding.code);
+    const range = at
+      ? new vscode.Range(document.positionAt(at.offset), document.positionAt(at.offset + at.length))
+      : new vscode.Range(0, 0, 0, 0);
+
+    const diagnostic = new vscode.Diagnostic(
+      range,
+      at
+        ? finding.message
+        : `${finding.message} (in the compiled output — ${format.toUpperCase()} sources have no source map yet)`,
+      severityOf(finding.severity),
+    );
+    diagnostic.source = `emailens(${finding.source})`;
+    diagnostic.code = finding.code;
+    list.push(diagnostic);
+  }
+
+  diagnostics.set(document.uri, list);
+  // A compiled source never puts findings in another file: there is no <link>
+  // to follow, and its partials are the compiler's business.
+  const own = document.uri.toString();
+  for (const key of published.get(own) ?? []) {
+    if (key !== own) diagnostics.delete(vscode.Uri.parse(key));
+  }
+  published.set(own, [own]);
 }
 
 function severityOf(severity: Finding["severity"]): vscode.DiagnosticSeverity {

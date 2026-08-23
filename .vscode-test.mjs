@@ -10,6 +10,10 @@ import { defineConfig } from "@vscode/test-cli";
  */
 export default defineConfig({
   files: "out-test/**/*.test.js",
+  // A real folder, because a framework template is compiled with the
+  // compiler the *workspace* has installed, and "the workspace" is a concept
+  // that only exists when one is open.
+  workspaceFolder: "./src/integration/workspace",
   version: "stable",
   mocha: { timeout: 30_000, ui: "tdd" },
   launchArgs: ["--no-sandbox", "--disable-gpu", "--disable-updates", "--skip-welcome"],

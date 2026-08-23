@@ -4,3 +4,6 @@ dist/
 *.vsix
 .vscode-test/
 out-test/
+src/integration/workspace/node_modules/
+src/integration/workspace/*.mjml
+src/integration/workspace/*.html

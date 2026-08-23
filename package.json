@@ -27,7 +27,9 @@
   },
   "main": "./out/extension.js",
   "activationEvents": [
-    "onLanguage:html"
+    "onLanguage:html",
+    "onLanguage:mjml",
+    "workspaceContains:**/*.mjml"
   ],
   "contributes": {
     "commands": [
@@ -65,7 +67,8 @@
           },
           "default": [
             "**/*.html",
-            "**/*.htm"
+            "**/*.htm",
+            "**/*.mjml"
           ],
           "markdownDescription": "Glob patterns to lint. Keeps the linter out of HTML that isn't email \u2014 set this to e.g. `emails/**/*.html` for a mixed repo."
         },

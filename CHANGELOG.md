@@ -22,6 +22,10 @@ First release. Requires `@emailens/engine` 0.10.2.
 
 - **Support hovers.** Hover a CSS property for the caniemail lookup in place: how many of the 21 clients support it, which drop it, which are partial *for the value you wrote*, and which are partial only for values you did not. The last distinction is the point. caniemail rates `font-size` partial in seven clients because `rem` is dropped, so a hover that counted properties would say "partial in 7 clients" over a `font-size: 14px` the linter deliberately left alone, and the reader would have no way to tell which half to believe.
 
+- **MJML and Maizzle templates.** An `.mjml` file, or a `.html` file with Maizzle front matter, is compiled before analysis and then linted and previewed like any other email. The compiler is resolved from the **workspace's** `node_modules`, never bundled: MJML alone is larger than this extension, a pinned copy would be the wrong version, and the output worth linting is the one your build actually produces. Maizzle is given your project as its working directory, so `<extends>` and `<include>` resolve against your real layouts — unlike the engine's own Maizzle compiler, which refuses those directives because it serves a hosted API where the input belongs to a stranger. A workspace missing the compiler gets one diagnostic naming the package to install; a template that will not compile gets the compiler's own error, on the line it blamed.
+
+  Positions are the one thing compiling costs. A finding is underlined only where its declaration occurs exactly once in the template; everything else is reported against the file and labelled `(in the compiled output)`. Two candidates means guessing, and a wrong underline reads as a fact. Per-character positions need source maps out of the compile step ([engine#7](https://github.com/emailens/engine/issues/7)).
+
 - **Emails split across files.** A local `<link rel="stylesheet">` is read and folded in before analysis, so linked CSS is actually checked — and a finding inside it is reported *in the stylesheet*, on its own line. Editing a stylesheet re-lints the emails that use it. A file with no `<html>` or `<body>` is treated as a fragment, and the checks that describe a whole email are suppressed for it.
 
 - **Project configuration.** `clients`, `skip` and `include` can be set in a `.emailensrc` or under an `emailens` key in `package.json`, and win over personal editor settings — a team's choices belong in the repo, next to the CI enforcing them.
@@ -36,6 +40,7 @@ First release. Requires `@emailens/engine` 0.10.2.
 
 ### Known limits
 
-- Positions describe the HTML that was analysed. MJML, Maizzle and React Email are compiled first, so those files lint as fragments without positions ([engine#7](https://github.com/emailens/engine/issues/7)).
-- Template includes (`{{> header }}`, `{% include %}`, `<mj-include>`) are not resolved — the extension does not run your template engine. Lint built output for a whole-email verdict.
+- MJML and Maizzle findings carry a position only where the declaration is unambiguous in the source; the rest are reported against the file ([engine#7](https://github.com/emailens/engine/issues/7)).
+- React Email templates are JavaScript, and compiling one means executing it. That wants an explicit decision about sandboxing rather than a quiet `import()` on every keystroke, so it is not supported yet — lint the built output.
+- Handlebars, Liquid and similar includes (`{{> header }}`, `{% include %}`) are not resolved: the extension does not guess at your template engine.
 - An inline style anchors on the whole `style="…"` attribute rather than the individual declaration.

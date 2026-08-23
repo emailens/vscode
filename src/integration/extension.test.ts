@@ -1,5 +1,5 @@
 import * as assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as vscode from "vscode";
@@ -358,3 +358,92 @@ function previewTab(): vscode.Tab | undefined {
     .flatMap((group) => group.tabs)
     .find((tab) => tab.label.startsWith("Preview"));
 }
+
+/**
+ * MJML and Maizzle sources.
+ *
+ * The compiler comes from the workspace, so this suite writes one into the
+ * integration workspace's `node_modules` and then checks that the extension
+ * found it, ran it, and reported findings from its output. A stub rather than
+ * the real 60MB MJML: what is being tested is our side of that boundary, and
+ * the stub speaks the same protocol.
+ */
+suite("framework templates in a real editor", () => {
+  const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+
+  suiteSetup(() => {
+    assert.ok(workspace, "the integration suite needs a workspace folder open");
+    const dir = join(workspace!, "node_modules", "mjml");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "mjml", version: "4.0.0", main: "index.cjs" }),
+    );
+    // Output an email whose only problem comes from the template's own
+    // attribute, so a finding proves the compile actually happened.
+    writeFileSync(
+      join(dir, "index.cjs"),
+      `module.exports = (source) => {
+         const size = /font-size="([^"]+)"/.exec(source);
+         return { errors: [], html: '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+           '<title>Hi</title></head><body><table><tr>' +
+           '<td style="font-size:' + (size ? size[1] : "13px") + '">Hello</td>' +
+           '</tr></table></body></html>' };
+       };`,
+    );
+  });
+
+  /** Open a file in the workspace folder and wait for diagnostics. */
+  async function openInWorkspace(name: string, contents: string): Promise<vscode.TextDocument> {
+    const path = join(workspace!, name);
+    writeFileSync(path, contents);
+    const document = await vscode.workspace.openTextDocument(path);
+    await vscode.window.showTextDocument(document);
+    await waitFor(() => vscode.languages.getDiagnostics(document.uri).length > 0);
+    return document;
+  }
+
+  test("an .mjml file is linted through the workspace's compiler", async () => {
+    // `1rem` is dropped by Outlook and Yahoo. It exists only in the template,
+    // and the finding can only come from the compiled output — so seeing it
+    // proves the whole path: activation on a non-HTML language, resolution of
+    // the workspace's compiler, the compile, and the audit of its output.
+    const document = await openInWorkspace(
+      "welcome.mjml",
+      `<mjml><mj-body><mj-section><mj-column>\n  <mj-text font-size="1rem">Hello</mj-text>\n</mj-column></mj-section></mj-body></mjml>`,
+    );
+    const found = emailensDiagnostics(document.uri);
+    assert.ok(found.length > 0, "no diagnostics for the MJML template");
+    assert.ok(
+      found.some((d) => String(d.code) === "font-size"),
+      `expected a font-size finding, got: ${found.map((d) => d.code).join(", ")}`,
+    );
+  });
+
+  test("a finding says when its position is the file rather than the declaration", async () => {
+    const document = await openInWorkspace(
+      "unmapped.mjml",
+      `<mjml><mj-body><mj-section><mj-column>\n  <mj-text>Hello</mj-text>\n</mj-column></mj-section></mj-body></mjml>`,
+    );
+    const found = emailensDiagnostics(document.uri);
+    // Nothing in this template names a CSS property, so every finding comes
+    // from generated markup and none of them may claim a position.
+    const unmapped = found.filter((d) => d.message.includes("compiled output"));
+    assert.ok(unmapped.length > 0, "expected the compiled-output caveat on unmapped findings");
+    for (const d of unmapped) {
+      assert.equal(d.range.start.line, 0);
+      assert.equal(d.range.start.character, 0);
+    }
+  });
+
+  test("a template the workspace cannot compile says so, once", async () => {
+    // Maizzle is not installed in the integration workspace. The honest
+    // outcome is one diagnostic naming the missing package, not silence and
+    // not a wall of findings against markup nobody compiled.
+    const document = await openInWorkspace("maizzle.html", "---\ntitle: Hi\n---\n<p>Hello</p>");
+    const found = emailensDiagnostics(document.uri);
+    assert.equal(found.length, 1, `expected one diagnostic, got ${found.length}`);
+    assert.match(found[0].message, /@maizzle\/framework/);
+    assert.match(found[0].message, /npm install/);
+  });
+});

@@ -26,9 +26,10 @@ checks — offline, no account, no network.
 
 ## Status
 
-**M1 complete.** Linting as you type, a live per-client preview, Quick Fixes,
-support hovers, project config, and emails split across files. Hosted
-screenshots, share links and AI fixes are next; see
+**M1 complete, and MJML and Maizzle templates are in.** Linting as you type, a
+live per-client preview, Quick Fixes, support hovers, project config, emails
+split across files, and framework sources compiled with your project's own
+compiler. Hosted screenshots, share links and AI fixes are next; see
 [docs/SCOPE.md](docs/SCOPE.md) for the plan.
 
 ## Preview
@@ -60,10 +61,38 @@ the checks that describe a whole email — missing lang, missing charset, no
 subject line, no unsubscribe link, Gmail's clipping limit — are suppressed for
 it. What the fragment can get wrong on its own, it is still told about.
 
-What is *not* covered: template includes (`{{> header }}`, `{% include %}`,
-`<mj-include>`) are not resolved — the extension does not run your template
-engine. Lint the built output for a whole-email verdict, in the editor or with
+What is *not* covered: Handlebars, Liquid and friends (`{{> header }}`,
+`{% include %}`) are not resolved, because the extension does not guess at your
+template engine. MJML and Maizzle *are* compiled, with your own compiler — see
+below. For anything else, lint the built output, in the editor or with
 [`@emailens/cli`](https://github.com/emailens/cli) in CI.
+
+## MJML and Maizzle
+
+An `.mjml` file, or a `.html` file with Maizzle front matter, is compiled before
+analysis and then linted and previewed like any other email. Outlook's Word
+engine on your actual MJML template, without a build step and without leaving
+the editor.
+
+**Your compiler, not ours.** The extension resolves `mjml` or
+`@maizzle/framework` from *your* `node_modules`, so the output it lints is the
+output your build produces. Nothing is bundled: MJML alone is larger than this
+whole extension, and a pinned copy would be the wrong version. A workspace
+without the compiler installed is told which package to add, rather than
+quietly linting nothing. Maizzle gets your project as its working directory, so
+`<extends>` and `<include>` resolve against your real layouts and partials.
+
+**Positions are earned, not guessed.** Compiling loses the map from output back
+to source, so a finding is underlined only where its declaration occurs exactly
+once in your template. Everything else is reported against the file and says so
+— `(in the compiled output)`. Two plausible places to point means guessing, and
+an underline on the wrong characters reads as a fact. Per-character positions
+for compiled sources need source maps out of the compile step
+([engine#7](https://github.com/emailens/engine/issues/7)).
+
+React Email templates are JavaScript, and compiling one means executing it.
+That deserves its own decision about sandboxing rather than a quiet `import()`
+on every keystroke, so for now lint the built output.
 
 ## Quick Fixes
 
@@ -97,7 +126,7 @@ engine records every occurrence, and each gets its own squiggle.
 | Setting | Default | |
 |---|---|---|
 | `emailens.enable` | `true` | |
-| `emailens.include` | `["**/*.html", "**/*.htm"]` | Set to `emails/**/*.html` in a repo where most HTML isn't email |
+| `emailens.include` | `["**/*.html", "**/*.htm", "**/*.mjml"]` | Set to `emails/**/*.html` in a repo where most HTML isn't email |
 | `emailens.run` | `onType` | Or `onSave` |
 | `emailens.clients` | all 21 | Client IDs to report on |
 | `emailens.skip` | none | Checks to omit |

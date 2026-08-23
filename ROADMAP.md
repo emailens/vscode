@@ -28,18 +28,30 @@ not kept current — this file is the status.
 - [x] Linked stylesheets analysed, with findings reported in the stylesheet
 - [x] Partials recognised, so whole-email checks don't fire on a fragment
 - [x] Project config via `.emailensrc` / `package.json#emailens`
+- [x] MJML and Maizzle templates, compiled with the workspace's own compiler
 
 ## Considering
 
-### MJML, Maizzle and React Email sources
+### React Email sources
 
-Those files compile to HTML before analysis, so today they lint as fragments
-with no positions — the segment least well served, and probably the one growing
-fastest.
+MJML and Maizzle now compile and lint (see Shipped). React Email does not,
+because its templates are JavaScript: compiling one means executing it, with
+the workspace's React and its own imports, on every keystroke.
+
+**Why not now:** that is a sandboxing decision, not a plumbing one, and it
+deserves to be made deliberately rather than arrived at. The engine already has
+a `SandboxStrategy` for exactly this question; the work is deciding which
+strategy an editor should use and how a user opts in.
+
+### Per-character positions for compiled templates
+
+A finding in an MJML or Maizzle template is underlined only where its
+declaration is unambiguous in the source, and reported against the file
+otherwise.
 
 **Why not now:** it needs source maps out of the compile step
 ([engine#7](https://github.com/emailens/engine/issues/7)), which needs upstream
-work in MJML and Maizzle. Until then the honest answer is to lint built output.
+work in MJML and Maizzle. Guessing is the one thing worse than no position.
 
 ### Issues tree view, grouped by client
 
