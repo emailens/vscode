@@ -12,7 +12,7 @@
 [![engine](https://img.shields.io/badge/%40emailens%2Fengine-0.10.3-informational)](https://github.com/emailens/engine)
 [![GitHub stars](https://img.shields.io/github/stars/emailens/vscode?style=flat)](https://github.com/emailens/vscode/stargazers)
 
-[Preview](#preview) · [Split Across Files](#emails-split-across-files) · [Quick Fixes](#quick-fixes) · [Settings](#settings) · [Roadmap](./ROADMAP.md) · [The State of Email CSS](https://emailens.dev/email-css/report)
+[Preview](#preview) · [Split Across Files](#emails-split-across-files) · [MJML](#mjml) · [Quick Fixes](#quick-fixes) · [Settings](#settings) · [Roadmap](./ROADMAP.md) · [The State of Email CSS](https://emailens.dev/email-css/report)
 
 </div>
 
@@ -20,9 +20,13 @@ Every other email preview shows you Chrome. This one shows you Outlook.
 
 ![The preview panel showing a receipt email rendered through Outlook Classic](docs/preview.png)
 
-`emailens` lints HTML emails as you write them: 250+ CSS properties across 21
-email clients, plus spam, accessibility, link, image, overflow and template
-checks — offline, no account, no network.
+`emailens` lints HTML and MJML emails as you write them: 255 CSS and HTML
+features across 21 email clients, plus spam, accessibility, link, image,
+overflow and template checks — offline, no account, no network.
+
+An `.mjml` file is compiled with your project's own compiler before it is
+linted and previewed, so what you see is the HTML that gets sent. Maizzle and
+React Email are [not covered yet](#mjml); lint their built output for now.
 
 ## Status
 
@@ -90,6 +94,10 @@ once in your template. Everything else is reported against the file and says so
 an underline on the wrong characters reads as a fact. Per-character positions
 need source maps out of the compile step
 ([engine#7](https://github.com/emailens/engine/issues/7)).
+
+**Restricted Mode.** Compiling runs code from the folder you opened, so it
+waits for you to trust the workspace. HTML emails are linted either way — they
+execute nothing.
 
 **Not yet: Maizzle and React Email.** Maizzle 6 templates are Vue single-file
 components, which is a different question from compiling markup and deserves

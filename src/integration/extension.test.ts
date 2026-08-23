@@ -470,4 +470,58 @@ suite("MJML templates in a real editor", () => {
     assert.match(found[0].message, /mjml/i);
   });
 
+  // The three providers below were registered against `{ language: "html" }`,
+  // so none of them existed in the files MJML support was built for. VS Code
+  // ships no MJML language, so an `.mjml` file is `plaintext` here unless a
+  // third-party extension claims it — which is exactly why matching on the
+  // language was the wrong key. Only a real editor can catch this: the unit
+  // tests import the providers directly and never ask VS Code to find them.
+
+  test("a Quick Fix is offered inside an .mjml file, in MJML's own syntax", async () => {
+    const document = await openInWorkspace(
+      "fixable.mjml",
+      `<mjml><mj-body><mj-section><mj-column>\n  <mj-text><p style="word-break: break-word">Hi</p></mj-text>\n</mj-column></mj-section></mj-body></mjml>`,
+    );
+    const found = emailensDiagnostics(document.uri).find((d) => d.code === "word-break");
+    assert.ok(found, "no word-break finding to offer a fix for");
+
+    const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+      "vscode.executeCodeActionProvider",
+      document.uri,
+      found!.range,
+    );
+    const copy = actions?.find((a) => a.title.startsWith("Copy fix:"));
+    assert.ok(copy, "the code action provider is not attached to .mjml documents");
+
+    // And the snippet is the MJML one. The engine keeps a per-framework
+    // database; the provider used to ask for the HTML fix in every file, so a
+    // template author was handed a `<td>` to paste into an `<mj-text>`.
+    const snippet = String(copy!.command?.arguments?.[0] ?? "");
+    assert.match(snippet, /<mj-/, `expected an MJML snippet, got: ${snippet.slice(0, 120)}`);
+  });
+
+  test("hovering a property inside an .mjml file explains where it breaks", async () => {
+    const source = `<mjml><mj-body><mj-section><mj-column>\n  <mj-text><p style="border-radius: 8px">Hi</p></mj-text>\n</mj-column></mj-section></mj-body></mjml>`;
+    const document = await openInWorkspace("hoverable.mjml", source);
+    const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+      "vscode.executeHoverProvider",
+      document.uri,
+      document.positionAt(source.indexOf("border-radius") + 3),
+    );
+    const text = (hovers ?? [])
+      .flatMap((h) => h.contents)
+      .map((c) => (typeof c === "string" ? c : (c as vscode.MarkdownString).value))
+      .join("\n");
+    assert.match(text, /border-radius/, "the hover provider is not attached to .mjml documents");
+    assert.match(text, /Dropped in:/);
+  });
+
+  test("the workspace is trusted, so the compiler is allowed to run", () => {
+    // The gate the compile path now sits behind. Asserted rather than assumed:
+    // if the harness ever opened the fixture folder in Restricted Mode, every
+    // MJML test above would fail with a trust message instead of findings, and
+    // this says which of the two went wrong.
+    assert.equal(vscode.workspace.isTrusted, true);
+  });
+
 });
