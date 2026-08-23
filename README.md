@@ -9,7 +9,7 @@
 
 [![CI](https://github.com/emailens/vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/emailens/vscode/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
-[![tests](https://img.shields.io/badge/tests-126%20passing-brightgreen)]()
+[![tests](https://img.shields.io/badge/tests-172%20passing-brightgreen)]()
 [![engine](https://img.shields.io/badge/%40emailens%2Fengine-0.10.3-informational)](https://github.com/emailens/engine)
 [![GitHub stars](https://img.shields.io/github/stars/emailens/vscode?style=flat)](https://github.com/emailens/vscode/stargazers)
 
@@ -112,6 +112,22 @@ an empty `alt` on an image that has none, `lang` on `<html>`, a charset in
 `<head>`, `display:block` on an image. Where it needs judgement — VML for
 rounded corners, a table instead of flexbox — the engine's snippet is offered to
 copy rather than applied for you.
+
+**Fix all of them at once** with `Emailens: Fix All Problems`, or on every save,
+the way your other linters already work:
+
+```jsonc
+"editor.codeActionsOnSave": {
+  "source.fixAll.emailens": "explicit"
+}
+```
+
+Only the mechanical repairs — the copy-a-snippet ones need judgement, and
+fix-all must not quietly become fix-all-plus-guesses in a file you are about to
+send. Repairs that would land on the same characters stand down rather than
+taking the whole batch with them, and are applied on the next pass. Every
+repair checks the text it is about to change and backs out if it has moved, so
+running it twice never edits anything a second time.
 
 ## Ignoring a finding
 

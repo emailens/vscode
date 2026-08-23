@@ -70,6 +70,15 @@ const hashes = new Map<string, string>();
  * keyed off `html`, so Quick Fixes and hovers silently did not exist in the
  * files the feature was built for.
  */
+/**
+ * `source.fixAll.emailens`, which is what `editor.codeActionsOnSave` names.
+ *
+ * The affordance most people already have configured for their other linters,
+ * and the reason a repair they never have to click is worth several they do:
+ * an email with fifteen `http://` links is fifteen lightbulbs otherwise.
+ */
+const FIX_ALL = vscode.CodeActionKind.SourceFixAll.append("emailens");
+
 const EMAIL_DOCUMENTS: vscode.DocumentSelector = [
   { language: "html" },
   { pattern: "**/*.mjml" },
@@ -135,8 +144,20 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.languages.registerCodeActionsProvider(
       EMAIL_DOCUMENTS,
       new EmailensFixes(),
-      { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] },
+      { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix, FIX_ALL] },
     ),
+    vscode.commands.registerCommand("emailens.fixAll", async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) return;
+      const edit = fixAllEdit(editor.document);
+      if (!edit) {
+        void vscode.window.showInformationMessage(
+          "Emailens: nothing here can be repaired automatically.",
+        );
+        return;
+      }
+      await vscode.workspace.applyEdit(edit);
+    }),
     vscode.commands.registerCommand("emailens.copySnippet", async (snippet: string) => {
       await vscode.env.clipboard.writeText(snippet);
       void vscode.window.showInformationMessage("Emailens: fix snippet copied.");
@@ -787,6 +808,71 @@ function showReport() {
 }
 
 /**
+ * Every mechanical repair available in `document` right now, as one edit.
+ *
+ * Read from the published diagnostics rather than from `context.diagnostics`:
+ * a source action is requested for the whole document, and what VS Code hands
+ * back in the context is not guaranteed to be all of them.
+ *
+ * A `WorkspaceEdit` applies its edits against the original text in one
+ * transaction, so nothing needs rebasing — but it rejects the whole edit if
+ * two of them overlap. Two clients can report the same characters, and a
+ * repair for one is often a repair for both, so the overlapping ones are
+ * dropped rather than allowed to poison the batch. Whatever is left over is
+ * still there next time, which is why running this twice is meaningful.
+ */
+function fixAllEdit(document: vscode.TextDocument): vscode.WorkspaceEdit | undefined {
+  const text = document.getText();
+  const repairs: Edit[] = [];
+
+  for (const diagnostic of diagnostics.get(document.uri) ?? []) {
+    if (!String(diagnostic.source ?? "").startsWith("emailens")) continue;
+    const repair = repairFor(text, String(diagnostic.code ?? ""), locOf(document, diagnostic));
+    // Only what `repairFor` will do mechanically. The copy-a-snippet actions
+    // need judgement, and fix-all must not quietly become fix-all-plus-guesses
+    // in a file someone is about to send.
+    if (repair) repairs.push(repair);
+  }
+
+  repairs.sort((a, b) => b.offset - a.offset);
+
+  const edit = new vscode.WorkspaceEdit();
+  let taken = Infinity;
+  let count = 0;
+  for (const repair of repairs) {
+    // `max(length, 1)` so two insertions at the same point cannot both land:
+    // they have no width to overlap with, and VS Code would apply them in an
+    // order nobody chose.
+    if (repair.offset + Math.max(repair.length, 1) > taken) continue;
+    taken = repair.offset;
+    count++;
+    edit.replace(
+      document.uri,
+      new vscode.Range(
+        document.positionAt(repair.offset),
+        document.positionAt(repair.offset + repair.length),
+      ),
+      repair.newText,
+    );
+  }
+
+  return count ? edit : undefined;
+}
+
+/** A diagnostic's range, as the engine's own location shape. */
+function locOf(document: vscode.TextDocument, diagnostic: vscode.Diagnostic) {
+  const offset = document.offsetAt(diagnostic.range.start);
+  return {
+    line: diagnostic.range.start.line + 1,
+    column: diagnostic.range.start.character + 1,
+    endLine: diagnostic.range.end.line + 1,
+    endColumn: diagnostic.range.end.character + 1,
+    offset,
+    length: document.offsetAt(diagnostic.range.end) - offset,
+  };
+}
+
+/**
  * "Ignore this here" as an edit: a directive comment on the line above, at the
  * same indentation, in the spelling that line's context actually parses.
  */
@@ -861,17 +947,7 @@ class EmailensFixes implements vscode.CodeActionProvider {
       if (!diagnostic.range.intersection(range)) continue;
 
       const rule = String(diagnostic.code ?? "");
-      const loc = {
-        line: diagnostic.range.start.line + 1,
-        column: diagnostic.range.start.character + 1,
-        endLine: diagnostic.range.end.line + 1,
-        endColumn: diagnostic.range.end.character + 1,
-        offset: document.offsetAt(diagnostic.range.start),
-        length:
-          document.offsetAt(diagnostic.range.end) - document.offsetAt(diagnostic.range.start),
-      };
-
-      const repair = repairFor(text, rule, loc);
+      const repair = repairFor(text, rule, locOf(document, diagnostic));
       if (repair) actions.push(editAction(document, diagnostic, repair));
 
       // How anyone discovers the syntax at all. Offered on every finding,
@@ -895,6 +971,19 @@ class EmailensFixes implements vscode.CodeActionProvider {
         };
         action.diagnostics = [diagnostic];
         actions.push(action);
+      }
+    }
+
+    // Source actions are requested for the whole document, with `only` set —
+    // that is how `editor.codeActionsOnSave` reaches us. Offered on the
+    // lightbulb too, where `only` is absent, because that is where anyone
+    // would look for it.
+    if (!context.only || context.only.contains(FIX_ALL)) {
+      const edit = fixAllEdit(document);
+      if (edit) {
+        const all = new vscode.CodeAction("Fix all Emailens problems", FIX_ALL);
+        all.edit = edit;
+        actions.push(all);
       }
     }
 

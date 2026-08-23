@@ -106,6 +106,72 @@ describe("repairs decline rather than guess", () => {
   });
 });
 
+describe("a repair applied twice is a repair applied once", () => {
+  /**
+   * A diagnostic can be a beat behind the text. `editor.codeActionsOnSave`
+   * runs the fix-all and the re-lint off the same save, so a second pass is
+   * handed positions from before the first one edited anything — and every
+   * insert here would happily insert again. `<html lang="en" lang="en">` is
+   * worse than the problem it was fixing, and nothing downstream would catch
+   * it, so the repairs refuse instead.
+   */
+  function twice(html: string, rule: string): string {
+    const once = fixed(html, rule);
+    const loc = toFindings(auditEmail(html, { positions: true })).find((f) => f.code === rule)!.loc;
+    const again = repairFor(once, rule, loc);
+    return again ? applyEdit(once, again) : once;
+  }
+
+  test("lang is added once, against a stale position", () => {
+    const html = '<html><head><meta charset="utf-8"><title>t</title></head><body>x</body></html>';
+    const after = twice(html, "missing-lang");
+    expect(after.match(/lang=/g)).toHaveLength(1);
+    expect(after).toContain('<html lang="en">');
+  });
+
+  test("alt is added once", () => {
+    const html = '<body>\n  <img src="a.png" style="display:block">\n</body>';
+    const after = twice(html, "img-missing-alt");
+    expect(after.match(/alt=/g)).toHaveLength(1);
+  });
+
+  test("charset is added once", () => {
+    const html = "<html lang=\"en\"><head><title>t</title></head><body>x</body></html>";
+    const after = twice(html, "missing-charset");
+    expect(after.match(/charset=/g)).toHaveLength(1);
+  });
+
+  test("a style attribute is added once", () => {
+    const html = '<body>\n  <img src="a.png" alt="a">\n</body>';
+    const after = twice(html, "missing-display-block");
+    expect(after.match(/style=/g)).toHaveLength(1);
+    expect(after.match(/display:block/g)).toHaveLength(1);
+  });
+
+  test("an insecure link is upgraded once, since there is no http:// left", () => {
+    const html = '<body>\n  <a href="http://example.com/x">go</a>\n</body>';
+    const after = twice(html, "insecure-link");
+    expect(after).not.toContain("http://");
+    expect(after.match(/https:\/\//g)).toHaveLength(1);
+  });
+
+  test("an attribute already present is not re-added even at the right position", () => {
+    // The same guard, reached the direct way: the finding is real, the
+    // position is current, and the tag already answers it.
+    const html = '<body>\n  <img src="a.png" alt="" style="display:block">\n</body>';
+    expect(
+      repairFor(html, "img-missing-alt", {
+        line: 2,
+        column: 3,
+        endLine: 2,
+        endColumn: 47,
+        offset: html.indexOf("<img"),
+        length: html.indexOf(">", html.indexOf("<img")) - html.indexOf("<img") + 1,
+      }),
+    ).toBeUndefined();
+  });
+});
+
 describe("engine snippets are offered, not applied", () => {
   test("a property with a known fix comes back with something to copy", () => {
     const snippet = snippetFor("box-shadow", "outlook-windows");

@@ -334,6 +334,175 @@ suite("the extension in a real editor", () => {
     }
   });
 
+  suite("fixing everything at once", () => {
+    // `source.fixAll.emailens` is what `editor.codeActionsOnSave` names, and
+    // it is how ESLint and Stylelint actually get used. An email with fifteen
+    // `http://` links is fifteen lightbulbs otherwise, which is the point at
+    // which people stop clicking.
+
+    /** An email with several independently repairable problems. */
+    const MESSY = [
+      "<html>",
+      '<head><title>Sale</title></head>',
+      "<body>",
+      '  <a href="http://one.example/a">One</a>',
+      '  <a href="http://two.example/b">Two</a>',
+      '  <a href="http://three.example/c">Three</a>',
+      "</body>",
+      "</html>",
+    ].join("\n");
+
+    test("one action repairs every mechanical finding in the file", async () => {
+      const document = await openLinted("fixall.html", MESSY);
+      const before = emailensDiagnostics(document.uri).filter(
+        (d) => d.code === "insecure-link",
+      ).length;
+      assert.ok(before >= 3, `expected several insecure links, got ${before}`);
+
+      const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+        "vscode.executeCodeActionProvider",
+        document.uri,
+        new vscode.Range(0, 0, document.lineCount, 0),
+        "source.fixAll",
+      );
+      const all = actions?.find((a) => a.title === "Fix all Emailens problems");
+      assert.ok(all?.edit, "no fix-all action was offered for source.fixAll");
+
+      assert.equal(await vscode.workspace.applyEdit(all!.edit!), true);
+      const text = document.getText();
+      assert.ok(!text.includes("http://"), `an http:// link survived: ${text}`);
+      assert.equal((text.match(/https:\/\//g) ?? []).length, 3);
+    });
+
+    test("it is not offered when the request is only for quick fixes", async () => {
+      // Otherwise it would appear as a repair for a single diagnostic and
+      // change lines the author was not looking at.
+      const document = await openLinted("fixall-scope.html", MESSY);
+      const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+        "vscode.executeCodeActionProvider",
+        document.uri,
+        new vscode.Range(3, 0, 3, 40),
+        "quickfix",
+      );
+      assert.ok(actions?.length, "no quick fixes at all");
+      assert.equal(
+        actions!.filter((a) => a.title === "Fix all Emailens problems").length,
+        0,
+      );
+    });
+
+    test("the command does the same thing, and running it twice changes nothing", async () => {
+      // Idempotence is where an off-by-one in the ranges shows up: a second
+      // pass that edits anything is a pass that was applying the wrong offsets.
+      const document = await openLinted("fixall-twice.html", MESSY);
+      await vscode.window.showTextDocument(document);
+
+      await vscode.commands.executeCommand("emailens.fixAll");
+      await waitFor(() => !document.getText().includes("http://"));
+      const once = document.getText();
+
+      await waitFor(() => emailensDiagnostics(document.uri).length >= 0);
+      await vscode.commands.executeCommand("emailens.fixAll");
+      assert.equal(document.getText(), once);
+    });
+
+    test("repairs competing for the same spot do not poison the batch", async () => {
+      // This `<img>` attracts three separate zero-width inserts at the same
+      // offset — `img-missing-alt`, `missing-alt` and `missing-display-block`
+      // all anchor just after the tag name. A WorkspaceEdit is rejected whole
+      // if its edits collide, so allowing all three would take the unrelated
+      // `http://` repair down with them. One lands; the rest are still there
+      // for the next pass.
+      const document = await openLinted(
+        "fixall-overlap.html",
+        `<html><head><title>t</title></head><body>\n<img src="a.png">\n<a href="http://x.example/y">x</a>\n</body></html>`,
+      );
+
+      const fixAll = async () => {
+        const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+          "vscode.executeCodeActionProvider",
+          document.uri,
+          new vscode.Range(0, 0, document.lineCount, 0),
+          "source.fixAll",
+        );
+        const all = actions?.find((a) => a.title === "Fix all Emailens problems");
+        if (!all?.edit) return false;
+        assert.equal(await vscode.workspace.applyEdit(all.edit), true, "the batch was rejected");
+        return true;
+      };
+
+      assert.equal(await fixAll(), true);
+      // The unrelated repair went through rather than being lost to the collision.
+      assert.ok(!document.getText().includes("http://"), "the insecure link survived");
+      assert.equal((document.getText().match(/alt=/g) ?? []).length, 1, "alt was inserted twice");
+
+      // And the ones that stood down are applied on the next pass rather than
+      // dropped for good — but only once the file has actually been re-linted.
+      // Running fix-all again against positions from before the last edit is
+      // the stale case, and there every repair correctly declines: the offsets
+      // no longer point at the tags they described. Waiting for the re-lint is
+      // what `editor.codeActionsOnSave` gets for free by running on save.
+      await waitFor(() =>
+        emailensDiagnostics(document.uri).every((d) => d.code !== "img-missing-alt"),
+      );
+      assert.equal(await fixAll(), true, "nothing left to fix after one pass");
+
+      const text = document.getText();
+      assert.match(text, /display:block/);
+      assert.equal((text.match(/alt=/g) ?? []).length, 1);
+      assert.equal((text.match(/lang=/g) ?? []).length, 1);
+      assert.equal((text.match(/charset=/g) ?? []).length, 1);
+    });
+
+    test("a second pass against stale positions declines rather than guessing", async () => {
+      // The safety property underneath the one above. `editor.codeActionsOnSave`
+      // fires the fix and the re-lint off the same save, so a repair can be
+      // handed a position from before the previous edit. Every one of them
+      // checks the text it is about to change and backs out if it has moved;
+      // the alternative is an edit landing in the middle of an attribute.
+      const document = await openLinted(
+        "fixall-stale.html",
+        `<html><head><title>t</title></head><body>\n<img src="a.png">\n<a href="http://x.example/y">x</a>\n</body></html>`,
+      );
+      const fixAll = async () => {
+        const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+          "vscode.executeCodeActionProvider",
+          document.uri,
+          new vscode.Range(0, 0, document.lineCount, 0),
+          "source.fixAll",
+        );
+        const all = actions?.find((a) => a.title === "Fix all Emailens problems");
+        if (!all?.edit) return false;
+        return vscode.workspace.applyEdit(all.edit);
+      };
+
+      assert.equal(await fixAll(), true);
+      const once = document.getText();
+      // Immediately again, with no chance for a re-lint in between.
+      await fixAll();
+      assert.equal(document.getText(), once, "a stale pass edited the document");
+    });
+
+    test("a file with nothing mechanical to fix offers no action", async () => {
+      const document = await openLinted(
+        "fixall-clean.html",
+        `<html lang="en"><head><meta charset="utf-8"><title>t</title></head><body>\n<p style="border-radius:8px">x</p>\n</body></html>`,
+      );
+      assert.ok(emailensDiagnostics(document.uri).length > 0, "no findings at all");
+      const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+        "vscode.executeCodeActionProvider",
+        document.uri,
+        new vscode.Range(0, 0, document.lineCount, 0),
+        "source.fixAll",
+      );
+      assert.equal(
+        (actions ?? []).filter((a) => a.title === "Fix all Emailens problems").length,
+        0,
+        "offered a fix-all with nothing to fix",
+      );
+    });
+  });
+
   suite("turning a finding off from inside the file", () => {
     // The escape hatch. Without one the only controls are "skip this whole
     // category for the whole project" and "exclude this file", so a single

@@ -34,6 +34,12 @@ First release. Requires `@emailens/engine` 0.10.3, and MJML support additionally
 
 - **Project configuration.** `clients`, `skip` and `include` can be set in a `.emailensrc` or under an `emailens` key in `package.json`, and win over personal editor settings — a team's choices belong in the repo, next to the CI enforcing them.
 
+- **Fix all at once.** `Emailens: Fix All Problems`, and `source.fixAll.emailens` for `editor.codeActionsOnSave` — the affordance most people already have configured for their other linters. An email with fifteen `http://` links was fifteen lightbulbs, which is the point at which people stop clicking. Only the mechanical repairs: the copy-a-snippet ones need judgement, and fix-all must not become fix-all-plus-guesses in a file about to be sent ([#9](https://github.com/emailens/vscode/issues/9)).
+
+  A `WorkspaceEdit` is rejected whole if two of its edits collide, and one `<img>` attracts three separate zero-width inserts at the same offset, so one of them lands and the rest stand down and are applied on the next pass — rather than taking an unrelated repair down with them.
+
+- **A repair applied twice is a repair applied once.** `editor.codeActionsOnSave` runs the fix and the re-lint off the same save, so a repair can be handed a position from before the last edit. Each one now checks the text it is about to change and backs out if it no longer matches — without that, an `<html>` that had just gained a `lang` gained another, and `<html lang="en" lang="en">` is worse than the problem it was fixing.
+
 - **Suppression comments.** `<!-- emailens-disable-next-line insecure-link -->`, `disable-line`, `disable-file`, and `disable`/`enable` blocks, with an optional ` -- reason`. Every linter people already use has this, and without one the only controls were "skip this whole category for the whole project" and "exclude this file" — so a single disagreement cost a class of checks. The escape hatch is what makes the remaining findings worth reading: a panel you cannot silence is one people stop looking at.
 
   Both comment spellings are understood, and the lightbulb writes the right one: an HTML comment inside a `<style>` block is a CSS syntax error, so a fix that inserted one would break the file it was meant to repair. Rules are tracked independently, so `disable a`, `disable b`, `enable a` leaves `b` off.
