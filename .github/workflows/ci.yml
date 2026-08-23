@@ -40,14 +40,20 @@ jobs:
           path: .vscode-test
           key: vscode-test-${{ runner.os }}-${{ hashFiles('.vscode-test.mjs') }}
 
+      - run: bun run build
+
       # Not optional. The unit tests import the sources directly and never see
       # the bundle; the first time this ran it failed everything because the
       # bundle threw on load, and nothing else in the project could have caught
       # it. `xvfb-run` because a real VS Code needs a display.
+      #
+      # It has to come after the build: VS Code loads `out/extension.js`, and
+      # on a clean checkout that file does not exist yet. The first run of this
+      # workflow failed all 26 tests for exactly that reason, every one of them
+      # timing out waiting for an extension that had never activated. The
+      # script now builds first as well, so the order here is belt and braces.
       - name: Integration tests (a real VS Code)
         run: xvfb-run -a bun run test:integration
-
-      - run: bun run build
 
       # `vsce package` is the only thing that enforces the Marketplace's rules
       # — no SVGs in the README, everything unshipped excluded — and it is
