@@ -2,7 +2,7 @@
 
 ## 0.1.0 — unreleased
 
-First release. Requires `@emailens/engine` 0.10.3, and MJML support additionally requires `mjml` in your own workspace.
+First release. Requires `@emailens/engine` 0.10.4, and MJML support additionally requires `mjml` in your own workspace.
 
 ### Added
 
@@ -33,6 +33,12 @@ First release. Requires `@emailens/engine` 0.10.3, and MJML support additionally
 - **Emails split across files.** A local `<link rel="stylesheet">` is read and folded in before analysis, so linked CSS is actually checked — and a finding inside it is reported *in the stylesheet*, on its own line. Editing a stylesheet re-lints the emails that use it. A file with no `<html>` or `<body>` is treated as a fragment, and the checks that describe a whole email are suppressed for it.
 
 - **Project configuration.** `clients`, `skip` and `include` can be set in a `.emailensrc` or under an `emailens` key in `package.json`, and win over personal editor settings — a team's choices belong in the repo, next to the CI enforcing them.
+
+- **A rule links to its documentation.** Every finding caniemail documents carries its page as the diagnostic's code target, so clicking `border-radius` in the Problems panel opens the support table instead of sending you to a search box. 250 of the 255 features have one; the rules that are ours rather than caniemail's stay plain strings, because a link to a 404 is worse than no link ([#11](https://github.com/emailens/vscode/issues/11)).
+
+- **A finding in a linked stylesheet says which email pulled it in.** Open `styles.css` on its own and the Problems panel was a list of email problems with no email in sight. It now carries a `relatedInformation` entry pointing back at the document that linked it.
+
+  Occurrences are deliberately *not* collapsed into one diagnostic with the rest as related information, which is what [#11](https://github.com/emailens/vscode/issues/11) originally proposed. Each occurrence is independently fixable and wants its own lightbulb; merging them would take that away. Related information is for "caused by something over there", and the stylesheet case is the one that actually is.
 
 - **`emailens.rules`: severity per rule.** Keyed by the code shown in the Problems panel — a CSS property (`border-radius`) or a rule id (`img-missing-alt`) — set to `error`, `warning`, `info` or `off`. `emailens.skip` takes out a whole category, which is too blunt for how people actually adopt a linter: a team that cannot fix every `info` today ends up switching accessibility off rather than demoting one rule ([#10](https://github.com/emailens/vscode/issues/10)).
 
