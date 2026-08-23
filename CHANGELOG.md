@@ -34,6 +34,12 @@ First release. Requires `@emailens/engine` 0.10.3, and MJML support additionally
 
 - **Project configuration.** `clients`, `skip` and `include` can be set in a `.emailensrc` or under an `emailens` key in `package.json`, and win over personal editor settings — a team's choices belong in the repo, next to the CI enforcing them.
 
+- **`emailens.rules`: severity per rule.** Keyed by the code shown in the Problems panel — a CSS property (`border-radius`) or a rule id (`img-missing-alt`) — set to `error`, `warning`, `info` or `off`. `emailens.skip` takes out a whole category, which is too blunt for how people actually adopt a linter: a team that cannot fix every `info` today ends up switching accessibility off rather than demoting one rule ([#10](https://github.com/emailens/vscode/issues/10)).
+
+  It belongs in `.emailensrc` as much as in settings, and `@emailens/cli` 0.5.0 reads the same keys — a rule demoted in the editor that still fails the build is the worst of both. Like every other field, the project file replaces rather than merges: a severity policy read half from the repo and half from someone's editor is one nobody can reason about.
+
+  A severity that is not one of the four is named in the output channel and ignored, because a rule someone believes is off but is not is worse than no setting at all.
+
 - **Fix all at once.** `Emailens: Fix All Problems`, and `source.fixAll.emailens` for `editor.codeActionsOnSave` — the affordance most people already have configured for their other linters. An email with fifteen `http://` links was fifteen lightbulbs, which is the point at which people stop clicking. Only the mechanical repairs: the copy-a-snippet ones need judgement, and fix-all must not become fix-all-plus-guesses in a file about to be sent ([#9](https://github.com/emailens/vscode/issues/9)).
 
   A `WorkspaceEdit` is rejected whole if two of its edits collide, and one `<img>` attracts three separate zero-width inserts at the same offset, so one of them lands and the rest stand down and are applied on the next pass — rather than taking an unrelated repair down with them.

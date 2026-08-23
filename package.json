@@ -119,6 +119,15 @@
           "default": [],
           "description": "Checks to skip."
         },
+        "emailens.rules": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string",
+            "enum": ["error", "warning", "info", "off"]
+          },
+          "markdownDescription": "Severity per rule, keyed by the code shown in the Problems panel — a CSS property (`border-radius`) or a rule id (`img-missing-alt`). `off` hides it entirely. Use this to demote a rule rather than skipping its whole category. Set it in `.emailensrc` instead to make it the team's, and to keep `@emailens/cli` in CI agreeing with the editor.\n\n```json\n{ \"border-radius\": \"error\", \"font-size\": \"off\" }\n```"
+        },
         "emailens.maxOccurrencesPerRule": {
           "type": "number",
           "default": 20,

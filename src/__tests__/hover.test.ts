@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { CSS_SUPPORT, EMAIL_CLIENTS } from "@emailens/engine";
+import { auditEmail, CSS_SUPPORT, EMAIL_CLIENTS } from "@emailens/engine";
 import { declarationAt, propertyAt, supportMarkdown } from "../hover";
+import { toFindings } from "../report";
 import {
   mergeConfig,
   overriddenFields,
   parseProjectConfig,
+  parseRules,
   type EditorConfig,
 } from "../workspace-config";
 
@@ -78,6 +80,7 @@ describe("project configuration", () => {
     clients: ["gmail-web"],
     skip: [],
     include: ["**/*.html"],
+    rules: {},
   };
 
   test("a .emailensrc decides the fields it sets", () => {
@@ -163,5 +166,109 @@ describe("the hover agrees with the linter", () => {
     // A declaration with no terminator runs to the end of the line, not the file.
     const loose = "<style>\n  .a { color: red\n  .b { font-size: 1rem }\n</style>";
     expect(declarationAt(loose, loose.indexOf("color") + 2)?.value).toBe("red");
+  });
+});
+
+describe("severity per rule", () => {
+  const base: EditorConfig = { clients: [], skip: [], include: [], rules: {} };
+
+  test("a valid map is read, and each entry keeps its severity", () => {
+    const { rules, invalid } = parseRules({
+      "border-radius": "error",
+      "font-size": "off",
+      "img-missing-alt": "warning",
+      gap: "info",
+    });
+    expect(invalid).toEqual([]);
+    expect(rules).toEqual({
+      "border-radius": "error",
+      "font-size": "off",
+      "img-missing-alt": "warning",
+      gap: "info",
+    });
+  });
+
+  test("a misspelled severity is dropped and named, not quietly ignored", () => {
+    // The failure this exists for: someone believes a rule is off, it is not,
+    // and they stop reading the panel for a reason that was never true.
+    const { rules, invalid } = parseRules({ "border-radius": "eror", gap: "off" });
+    expect(rules).toEqual({ gap: "off" });
+    expect(invalid).toEqual(['border-radius: "eror"']);
+  });
+
+  test("anything that is not a map of strings is no rules at all", () => {
+    for (const value of [undefined, null, "off", 42, ["border-radius"]]) {
+      expect([value, parseRules(value).rules]).toEqual([value, {}]);
+    }
+    expect(parseRules({ gap: true }).invalid).toEqual(["gap: true"]);
+  });
+
+  test("a .emailensrc can set rules, and replaces the editor's map wholesale", () => {
+    // Not a per-key merge. A severity policy read half from the repo and half
+    // from someone's editor is one nobody can reason about.
+    const settings: EditorConfig = { ...base, rules: { gap: "off", transition: "error" } };
+    const project = parseProjectConfig('{"rules":{"border-radius":"error"}}', "emailensrc");
+    const merged = mergeConfig(settings, project);
+    expect(merged.rules).toEqual({ "border-radius": "error" });
+  });
+
+  test("a project file with no rules leaves the editor's alone", () => {
+    const settings: EditorConfig = { ...base, rules: { gap: "off" } };
+    const merged = mergeConfig(settings, parseProjectConfig('{"skip":["spam"]}', "emailensrc"));
+    expect(merged.rules).toEqual({ gap: "off" });
+  });
+
+  test("rules counts as a field the project file is deciding", () => {
+    const project = parseProjectConfig('{"rules":{"gap":"off"}}', "emailensrc");
+    expect(overriddenFields(project)).toContain("rules");
+  });
+
+  test("a project file whose only rules are invalid is not a config at all", () => {
+    expect(parseProjectConfig('{"rules":{"gap":"nope"}}', "emailensrc")).toBeUndefined();
+  });
+});
+
+describe("applying severities to real findings", () => {
+  const HTML = [
+    "<html>",
+    '<head><title>Sale</title></head>',
+    "<body>",
+    '  <div style="border-radius:8px">a</div>',
+    '  <a href="http://example.com/x">go</a>',
+    "</body>",
+    "</html>",
+  ].join("\n");
+
+  const findings = (rules?: Record<string, "error" | "warning" | "info" | "off">) =>
+    toFindings(auditEmail(HTML, { positions: true }), { rules });
+
+  test("promoting a rule changes its severity and nothing else's", () => {
+    const before = findings();
+    const radius = before.filter((f) => f.code === "border-radius");
+    expect(radius.length).toBeGreaterThan(0);
+    expect(radius.every((f) => f.severity === "error")).toBe(false);
+
+    const after = findings({ "border-radius": "error" });
+    expect(after.filter((f) => f.code === "border-radius").every((f) => f.severity === "error"))
+      .toBe(true);
+    // Everything else keeps the severity the engine gave it.
+    const others = (list: typeof before) =>
+      list.filter((f) => f.code !== "border-radius").map((f) => `${f.code}:${f.severity}`).sort();
+    expect(others(after)).toEqual(others(before));
+  });
+
+  test("off removes the finding rather than demoting it", () => {
+    expect(findings().some((f) => f.code === "insecure-link")).toBe(true);
+    const after = findings({ "insecure-link": "off" });
+    expect(after.some((f) => f.code === "insecure-link")).toBe(false);
+    expect(after.length).toBeLessThan(findings().length);
+  });
+
+  test("a rule nobody broke costs nothing", () => {
+    expect(findings({ "not-a-rule": "error" })).toEqual(findings());
+  });
+
+  test("no map at all is the engine's own verdict, unchanged", () => {
+    expect(findings({})).toEqual(findings(undefined));
   });
 });
