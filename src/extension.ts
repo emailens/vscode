@@ -26,6 +26,7 @@ import {
   mergeConfig,
   overriddenFields,
   parseProjectConfig,
+  parseRules,
   type EditorConfig,
   type ProjectConfig,
 } from "./workspace-config";
@@ -164,6 +165,7 @@ export function activate(context: vscode.ExtensionContext) {
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (!e.affectsConfiguration("emailens")) return;
+      warned.clear();
       relintOpenDocuments();
       if (preview.isOpen()) preview.render(true);
     }),
@@ -223,13 +225,32 @@ const projectConfigs = new Map<string, ProjectConfig | undefined>();
  * fields it sets — see `workspace-config.ts` for why.
  */
 function settingsFor(document: vscode.TextDocument): EditorConfig {
+  const parsed = parseRules(config().get<unknown>("rules"));
+  if (parsed.invalid.length) {
+    // Loudly, once per lint: a rule someone believes is switched off but is
+    // not is worse than no setting at all. They stop reading the panel for a
+    // reason that was never true.
+    warnOnce(
+      `emailens.rules: ignoring ${parsed.invalid.join(", ")} — a severity must be "error", "warning", "info" or "off".`,
+    );
+  }
+
   const settings: EditorConfig = {
     clients: config().get<string[]>("clients", []),
     skip: config().get<string[]>("skip", []),
     include: config().get<string[]>("include", []),
+    rules: parsed.rules,
   };
   const folder = vscode.workspace.getWorkspaceFolder(document.uri);
   return mergeConfig(settings, folder ? projectConfigs.get(folder.uri.toString()) : undefined);
+}
+
+/** Say something in the output channel, but only the first time. */
+const warned = new Set<string>();
+function warnOnce(message: string) {
+  if (warned.has(message)) return;
+  warned.add(message);
+  output.appendLine(`[${new Date().toISOString()}] ${message}`);
 }
 
 async function loadProjectConfigs() {
@@ -475,6 +496,7 @@ async function publish(
   const findings = toFindings(report, {
     clients: settingsFor(document).clients,
     maxOccurrencesPerRule: config().get<number>("maxOccurrencesPerRule", 20),
+    rules: settingsFor(document).rules,
   });
 
   if (format !== "html") {

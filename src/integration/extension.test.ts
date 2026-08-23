@@ -302,6 +302,44 @@ suite("the extension in a real editor", () => {
     await waitFor(() => emailensDiagnostics(document.uri).some((d) => d.code === "border-radius"));
   });
 
+  test("a rule can be demoted or switched off without losing its category", async () => {
+    // The point of the setting: a team that cannot fix every `info` today
+    // should not have to switch accessibility off to stop seeing them.
+    const settings = vscode.workspace.getConfiguration("emailens");
+    const document = await openLinted("severity.html", EMAIL);
+
+    const before = emailensDiagnostics(document.uri).find((d) => d.code === "insecure-link");
+    assert.ok(before);
+    assert.notEqual(before!.severity, vscode.DiagnosticSeverity.Error);
+    const otherLinkFindings = emailensDiagnostics(document.uri).filter(
+      (d) => String(d.source).startsWith("emailens") && d.code !== "insecure-link",
+    ).length;
+
+    try {
+      await settings.update("rules", { "insecure-link": "error" }, true);
+      await waitFor(() =>
+        emailensDiagnostics(document.uri).some(
+          (d) => d.code === "insecure-link" && d.severity === vscode.DiagnosticSeverity.Error,
+        ),
+      );
+
+      await settings.update("rules", { "insecure-link": "off" }, true);
+      await waitFor(() =>
+        emailensDiagnostics(document.uri).every((d) => d.code !== "insecure-link"),
+      );
+      // And only that rule went: the rest of its category is still reported.
+      assert.equal(
+        emailensDiagnostics(document.uri).filter((d) => d.code !== "insecure-link").length,
+        otherLinkFindings,
+      );
+    } finally {
+      await settings.update("rules", undefined, true);
+      await waitFor(() =>
+        emailensDiagnostics(document.uri).some((d) => d.code === "insecure-link"),
+      );
+    }
+  });
+
   test("skipped checks disappear from the Problems panel", async () => {
     const document = await openLinted("skip.html", EMAIL);
     const config = vscode.workspace.getConfiguration("emailens");

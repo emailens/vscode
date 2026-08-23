@@ -38,6 +38,15 @@ export interface ToFindingsOptions {
   clients?: string[];
   /** Cap on how many elements one broken rule underlines. */
   maxOccurrencesPerRule?: number;
+  /**
+   * Per-rule severity, by rule code. `off` drops the finding entirely.
+   *
+   * The engine decides what a problem *is*; a project decides how much it
+   * cares. Without this the only control is skipping a whole category, which
+   * is why a team that cannot fix every `info` today ends up switching
+   * accessibility off rather than demoting one rule.
+   */
+  rules?: Record<string, "error" | "warning" | "info" | "off">;
 }
 
 const DEFAULT_MAX_OCCURRENCES = 20;
@@ -60,6 +69,33 @@ interface Issue {
  * squiggles, so clients are merged into one finding that names them.
  */
 export function toFindings(report: AuditReport, options: ToFindingsOptions = {}): Finding[] {
+  return applySeverities(collect(report, options), options.rules);
+}
+
+/**
+ * Re-rate and filter, after everything else.
+ *
+ * Deliberately last. Occurrences are expanded and clients merged first, so a
+ * compatibility finding is already one entry carrying "the worst severity
+ * present" — and an override replaces that whole verdict rather than one
+ * client's contribution to it, which is what someone writing
+ * `"border-radius": "error"` means.
+ */
+function applySeverities(
+  findings: Finding[],
+  rules: ToFindingsOptions["rules"],
+): Finding[] {
+  if (!rules || !Object.keys(rules).length) return findings;
+  const out: Finding[] = [];
+  for (const finding of findings) {
+    const severity = rules[finding.code];
+    if (severity === "off") continue;
+    out.push(severity ? { ...finding, severity } : finding);
+  }
+  return out;
+}
+
+function collect(report: AuditReport, options: ToFindingsOptions): Finding[] {
   const limit = options.maxOccurrencesPerRule ?? DEFAULT_MAX_OCCURRENCES;
   const clients = options.clients?.length ? new Set(options.clients) : undefined;
 

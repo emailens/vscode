@@ -9,11 +9,11 @@
 
 [![CI](https://github.com/emailens/vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/emailens/vscode/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
-[![tests](https://img.shields.io/badge/tests-172%20passing-brightgreen)]()
+[![tests](https://img.shields.io/badge/tests-184%20passing-brightgreen)]()
 [![engine](https://img.shields.io/badge/%40emailens%2Fengine-0.10.3-informational)](https://github.com/emailens/engine)
 [![GitHub stars](https://img.shields.io/github/stars/emailens/vscode?style=flat)](https://github.com/emailens/vscode/stargazers)
 
-[Preview](#preview) · [Split Across Files](#emails-split-across-files) · [MJML](#mjml) · [Quick Fixes](#quick-fixes) · [Ignoring a Finding](#ignoring-a-finding) · [Settings](#settings) · [Roadmap](./ROADMAP.md) · [The State of Email CSS](https://emailens.dev/email-css/report)
+[Preview](#preview) · [Split Across Files](#emails-split-across-files) · [MJML](#mjml) · [Quick Fixes](#quick-fixes) · [Severity](#severity-per-rule) · [Ignoring a Finding](#ignoring-a-finding) · [Settings](#settings) · [Roadmap](./ROADMAP.md) · [The State of Email CSS](https://emailens.dev/email-css/report)
 
 </div>
 
@@ -128,6 +128,31 @@ send. Repairs that would land on the same characters stand down rather than
 taking the whole batch with them, and are applied on the next pass. Every
 repair checks the text it is about to change and backs out if it has moved, so
 running it twice never edits anything a second time.
+
+## Severity per rule
+
+`emailens.skip` takes out a whole category. Often what you want is one rule:
+
+```jsonc
+"emailens.rules": {
+  "border-radius": "error",
+  "font-size": "off"
+}
+```
+
+Keyed by the code shown in the Problems panel — a CSS property
+(`border-radius`) or a rule id (`img-missing-alt`) — and set to `error`,
+`warning`, `info` or `off`. A team that cannot fix every `info` today should
+not have to switch accessibility off to stop seeing them, and a team shipping
+to Outlook-heavy lists should be able to promote one property rather than
+reading 200 informational findings to find it.
+
+Put it in `.emailensrc` instead of your settings to make it the team's, and to
+have [`@emailens/cli`](https://github.com/emailens/cli) apply the same
+severities in CI. A rule demoted in the editor that still fails the build is
+the worst of both. A severity that is not one of the four is named in the
+Emailens output channel and ignored, rather than quietly leaving a rule on
+that you believe is off.
 
 ## Ignoring a finding
 
