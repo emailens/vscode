@@ -8,8 +8,8 @@
 **The rendering linter for email, in your editor**
 
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
-[![tests](https://img.shields.io/badge/tests-85%20passing-brightgreen)]()
-[![engine](https://img.shields.io/badge/%40emailens%2Fengine-0.10.2-informational)](https://github.com/emailens/engine)
+[![tests](https://img.shields.io/badge/tests-126%20passing-brightgreen)]()
+[![engine](https://img.shields.io/badge/%40emailens%2Fengine-0.10.3-informational)](https://github.com/emailens/engine)
 [![GitHub stars](https://img.shields.io/github/stars/emailens/vscode?style=flat)](https://github.com/emailens/vscode/stargazers)
 
 [Preview](#preview) · [Split Across Files](#emails-split-across-files) · [Quick Fixes](#quick-fixes) · [Settings](#settings) · [Roadmap](./ROADMAP.md) · [The State of Email CSS](https://emailens.dev/email-css/report)
