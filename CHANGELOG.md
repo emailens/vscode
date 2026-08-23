@@ -26,6 +26,8 @@ First release. Requires `@emailens/engine` 0.10.3, and MJML support additionally
 
 - **MJML templates.** An `.mjml` file is compiled before analysis and then linted and previewed like any other email. The compiler is resolved from the **workspace's** `node_modules`, never bundled: MJML installs 56MB of dependencies, more than this extension, a pinned copy would be the wrong version, and the output worth linting is the one your build actually produces. A workspace missing it gets one diagnostic naming the package to install.
 
+  Quick Fixes and support hovers work in `.mjml` files, and the Quick Fix offers MJML's own snippet — the engine keeps a separate one per framework, and MJML's `word-break` fix is an `<mj-text>` attribute rather than a `<td>`.
+
   MJML's own validation notes are reported too, on the lines they belong to. It objects to `font-size="1rem"` because it wants px, and compiles it anyway; a template it merely disapproves of is still linted, and only one it cannot parse is reported as a failure. Positions are the one thing compiling costs: a finding is underlined only where its declaration occurs exactly once in the template, and everything else is reported against the file and labelled `(in the compiled output)`. Two candidates means guessing, and a wrong underline reads as a fact. Per-character positions need source maps out of the compile step ([engine#7](https://github.com/emailens/engine/issues/7)).
 
 - **Emails split across files.** A local `<link rel="stylesheet">` is read and folded in before analysis, so linked CSS is actually checked — and a finding inside it is reported *in the stylesheet*, on its own line. Editing a stylesheet re-lints the emails that use it. A file with no `<html>` or `<body>` is treated as a fragment, and the checks that describe a whole email are suppressed for it.
@@ -33,6 +35,8 @@ First release. Requires `@emailens/engine` 0.10.3, and MJML support additionally
 - **Project configuration.** `clients`, `skip` and `include` can be set in a `.emailensrc` or under an `emailens` key in `package.json`, and win over personal editor settings — a team's choices belong in the repo, next to the CI enforcing them.
 
 - **Status bar** showing the worst-scoring client, and `Emailens: Show Full Report` for per-client scores and the raw report.
+
+- **Restricted Mode is handled explicitly.** Compiling a template runs the workspace's own `mjml`, which is code from the folder you just opened, so it does not run until the folder is trusted — the manifest declares `untrustedWorkspaces: limited` and says why. HTML emails are linted in Restricted Mode either way; they execute nothing. Granting trust re-lints the open files rather than waiting for you to touch them.
 
 ### Fixed
 

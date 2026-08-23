@@ -95,6 +95,10 @@ an underline on the wrong characters reads as a fact. Per-character positions
 need source maps out of the compile step
 ([engine#7](https://github.com/emailens/engine/issues/7)).
 
+**Restricted Mode.** Compiling runs code from the folder you opened, so it
+waits for you to trust the workspace. HTML emails are linted either way — they
+execute nothing.
+
 **Not yet: Maizzle and React Email.** Maizzle 6 templates are Vue single-file
 components, which is a different question from compiling markup and deserves
 its own answer. React Email templates are JavaScript, so compiling one means

@@ -52,6 +52,22 @@ const hashes = new Map<string, string>();
  * finish last and publish diagnostics for text that is no longer on screen.
  * Each run checks that it is still the newest before it writes anything.
  */
+/**
+ * Where the language-scoped providers attach.
+ *
+ * `.mjml` needs its own entry, and the pattern rather than a language id.
+ * VS Code ships no MJML language, so the file arrives as `plaintext` or `xml`
+ * depending on what else is installed, and `{ language: "mjml" }` matches only
+ * for the subset of users who have a third-party MJML extension. `shouldLint`
+ * has keyed off the extension since MJML support landed; these were still
+ * keyed off `html`, so Quick Fixes and hovers silently did not exist in the
+ * files the feature was built for.
+ */
+const EMAIL_DOCUMENTS: vscode.DocumentSelector = [
+  { language: "html" },
+  { pattern: "**/*.mjml" },
+];
+
 const generations = new Map<string, number>();
 const timers = new Map<string, NodeJS.Timeout>();
 /** Which files each document has published diagnostics onto (its stylesheets). */
@@ -105,7 +121,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (editor && shouldLint(editor.document)) preview.follow(editor.document);
     }),
     vscode.languages.registerCodeActionsProvider(
-      { language: "html" },
+      EMAIL_DOCUMENTS,
       new EmailensFixes(),
       { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] },
     ),
@@ -117,6 +133,12 @@ export function activate(context: vscode.ExtensionContext) {
       if (!e.affectsConfiguration("emailens")) return;
       relintOpenDocuments();
       if (preview.isOpen()) preview.render(true);
+    }),
+    // Granting trust is the user saying "yes, run the compiler". Waiting for
+    // them to also touch the file would read as the extension being broken.
+    vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      hashes.clear();
+      relintOpenDocuments();
     }),
   );
 
@@ -145,7 +167,7 @@ export function activate(context: vscode.ExtensionContext) {
     watcher.onDidCreate(reload),
     watcher.onDidDelete(reload),
     vscode.workspace.onDidChangeWorkspaceFolders(reload),
-    vscode.languages.registerHoverProvider({ language: "html" }, new SupportHover()),
+    vscode.languages.registerHoverProvider(EMAIL_DOCUMENTS, new SupportHover()),
   );
 
   void reload();
@@ -497,6 +519,19 @@ async function compileForAnalysis(
   text: string,
   format: Exclude<Format, "html">,
 ): Promise<string | undefined> {
+  // Compiling means running the workspace's own `mjml`, which is code from the
+  // folder that was just opened. That is precisely what Restricted Mode exists
+  // to prevent, so the compiler does not run until the folder is trusted. HTML
+  // linting is unaffected: it never executes anything.
+  if (!vscode.workspace.isTrusted) {
+    setSingleDiagnostic(
+      document,
+      `${format.toUpperCase()} templates are compiled with this workspace's own compiler, which runs code from the folder. Trust the workspace to lint this file. HTML emails are linted either way.`,
+      vscode.DiagnosticSeverity.Information,
+    );
+    return undefined;
+  }
+
   const root = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath;
   if (!root) {
     setSingleDiagnostic(
@@ -695,6 +730,10 @@ class EmailensFixes implements vscode.CodeActionProvider {
   ): vscode.CodeAction[] {
     const actions: vscode.CodeAction[] = [];
     const text = document.getText();
+    // The engine keeps a separate snippet per framework — MJML's `word-break`
+    // fix is an `<mj-text>` attribute, not a `<td>` — and offering the HTML one
+    // in a template is advice the author cannot use.
+    const framework = formatOf(document.uri.fsPath) === "mjml" ? ("mjml" as const) : undefined;
 
     for (const diagnostic of context.diagnostics) {
       if (!String(diagnostic.source ?? "").startsWith("emailens")) continue;
@@ -717,7 +756,7 @@ class EmailensFixes implements vscode.CodeActionProvider {
       // The client this was reported for, recovered from the source label the
       // diagnostic carries: `emailens(gmail-web)`.
       const client = /emailens\(([^)\s]+)/.exec(String(diagnostic.source))?.[1];
-      const snippet = client ? snippetFor(rule, client) : undefined;
+      const snippet = client ? snippetFor(rule, client, framework) : undefined;
       if (snippet) {
         const action = new vscode.CodeAction(
           `Copy fix: ${snippet.description}`,

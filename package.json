@@ -10,6 +10,12 @@
     "url": "git+https://github.com/emailens/vscode.git"
   },
   "homepage": "https://emailens.dev",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "HTML emails are linted in Restricted Mode. MJML templates are not: compiling one runs the workspace's own mjml package, which is code from the folder you opened."
+    }
+  },
   "categories": [
     "Linters",
     "Programming Languages"
@@ -58,7 +64,7 @@
         "emailens.enable": {
           "type": "boolean",
           "default": true,
-          "description": "Lint HTML emails."
+          "description": "Lint HTML and MJML emails."
         },
         "emailens.include": {
           "type": "array",
@@ -135,7 +141,7 @@
       "editor/title": [
         {
           "command": "emailens.preview",
-          "when": "editorLangId == html",
+          "when": "editorLangId == html || resourceExtname == .mjml",
           "group": "navigation"
         }
       ]
