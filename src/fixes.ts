@@ -53,9 +53,12 @@ const REPAIRS: Record<string, Repair> = {
   "missing-lang": insertAttribute(' lang="en"', 'Add lang="en"'),
 
   /** `<head>` with no charset declaration. */
-  "missing-charset": ({ loc, slice }) => {
+  "missing-charset": ({ text, loc, slice }) => {
     const close = slice.indexOf(">");
     if (close === -1) return undefined;
+    // A second one is not a fix. See `insertAttribute` for why a repair can be
+    // asked to run against text that already has it.
+    if (/charset\s*=/i.test(text)) return undefined;
     return {
       title: "Add <meta charset=\"utf-8\">",
       offset: loc.offset + close + 1,
@@ -91,9 +94,24 @@ const REPAIRS: Record<string, Repair> = {
  * the attributes end.
  */
 function insertAttribute(attribute: string, title: string): Repair {
-  return ({ loc, slice }) => {
+  const name = attribute.trim().split(/[=\s]/)[0];
+  return ({ text, loc, slice }) => {
     const tag = slice.match(/^<([a-zA-Z][a-zA-Z0-9-]*)/);
     if (!tag) return undefined;
+
+    // Refuse when the tag already carries the attribute.
+    //
+    // A repair is computed from a diagnostic, and a diagnostic can be a beat
+    // behind the text: `editor.codeActionsOnSave` runs the fix-all and the
+    // re-lint off the same save, so the second pass sees positions from before
+    // the first one edited anything. Without this, a `<html>` that just gained
+    // a `lang` gains another — `<html lang="en" lang="en">` — which is worse
+    // than the problem being fixed. It also makes every insert idempotent by
+    // construction, which is the property fix-all needs.
+    const close = text.indexOf(">", loc.offset);
+    const startTag = close === -1 ? slice : text.slice(loc.offset, close + 1);
+    if (new RegExp(`\\s${name}\\s*=`, "i").test(startTag)) return undefined;
+
     return { title, offset: loc.offset + tag[0].length, length: 0, newText: attribute };
   };
 }

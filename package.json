@@ -53,6 +53,10 @@
         "title": "Emailens: Show Full Report"
       },
       {
+        "command": "emailens.fixAll",
+        "title": "Emailens: Fix All Problems"
+      },
+      {
         "command": "emailens.copySnippet",
         "title": "Emailens: Copy Fix Snippet",
         "enablement": "false"
