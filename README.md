@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/wordmark-dark.svg">
-  <img src="docs/wordmark-light.svg" alt="emailens" width="320">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/wordmark-dark.png">
+  <img src="docs/wordmark-light.png" alt="emailens" width="320">
 </picture>
 
 **The rendering linter for email, in your editor**

@@ -1,10 +1,26 @@
+# What ships is out/extension.js, the icon, and the three documents a reader
+# needs from the Marketplace page. Everything else is how it was built.
+#
+# The bundle inlines every dependency, so node_modules is excluded rather than
+# pruned — and .vscode-test is 1.4 GB of downloaded VS Code, which is the one
+# entry here that turns a 3 MB package into an unpublishable one.
+
 .vscode/**
+.vscode-test/**
+.vscode-test.mjs
 .github/**
 src/**
 out/**/*.map
+out-test/**
 node_modules/**
+build.mjs
 tsconfig.json
+tsconfig.test.json
+bun.lock
+.gitignore
+docs/*.svg
 docs/SCOPE.md
 CONTRIBUTING.md
+RELEASING.md
 CODE_OF_CONDUCT.md
 ROADMAP.md
