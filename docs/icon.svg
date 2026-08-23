@@ -1,10 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Emailens">
-  <rect width="128" height="128" rx="26" fill="#1b1a17"/>
-  <!-- envelope -->
-  <rect x="20" y="34" width="88" height="60" rx="7" fill="none" stroke="#f2efe9" stroke-width="7"/>
-  <path d="M23 40 L64 70 L105 40" fill="none" stroke="#f2efe9" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- lens over the corner it always breaks in -->
-  <circle cx="88" cy="86" r="24" fill="#1b1a17"/>
-  <circle cx="88" cy="86" r="17" fill="none" stroke="#e4572e" stroke-width="7"/>
-  <line x1="100" y1="98" x2="112" y2="110" stroke="#e4572e" stroke-width="8" stroke-linecap="round"/>
+  <!-- The official emailens logomark, from the wordmark shipped in
+       emailens/engine, emailens/cli and emailens/mcp (docs/wordmark-dark.svg).
+       Brand colours: ink #1c1a16, cream #f2efe9. -->
+  <rect width="128" height="128" rx="26" fill="#1c1a16"/>
+  <g transform="translate(16.00,32.69) scale(0.47761)">
+    <g transform="translate(0.000000,131.000000) scale(0.100000,-0.100000)" fill="#f2efe9" stroke="none">
+      <path d="M0 1180 l0 -130 1005 0 1005 0 0 130 0 130 -1005 0 -1005 0 0 -130z M0 655 l0 -125 415 0 415 0 23 38 c13 20 47 76 75 125 l52 87 -490 0 -490 0 0 -125z M1157 748 c-10 -18 -42 -75 -71 -125 l-54 -93 361 -2 362 -3 -3 -40 c-7 -89 -87 -188 -170 -213 -29 -9 -248 -12 -811 -12 l-771 0 0 -130 0 -131 808 3 809 3 96 48 c76 37 107 60 153 110 107 117 144 236 144 470 l0 147 -418 0 -418 0 -17 -32z"/>
+    </g>
+  </g>
 </svg>
