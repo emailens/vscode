@@ -8,7 +8,7 @@
 **The rendering linter for email, in your editor**
 
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
-[![tests](https://img.shields.io/badge/tests-66%20passing-brightgreen)]()
+[![tests](https://img.shields.io/badge/tests-77%20passing-brightgreen)]()
 [![engine](https://img.shields.io/badge/%40emailens%2Fengine-0.10.2-informational)](https://github.com/emailens/engine)
 [![GitHub stars](https://img.shields.io/github/stars/emailens/vscode?style=flat)](https://github.com/emailens/vscode/stargazers)
 

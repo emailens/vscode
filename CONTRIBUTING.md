@@ -10,10 +10,15 @@ Have a question or want to share how you're using Emailens? Start a thread in [G
 git clone https://github.com/emailens/vscode.git
 cd vscode
 npm install
-npm test          # bun test — the vscode-free core
-npm run build     # esbuild → out/extension.js
-npm run typecheck # tsc --noEmit
+npm test              # bun test — the vscode-free core
+npm run test:integration  # a real VS Code, loading the real extension
+npm run build         # esbuild → out/extension.js
+npm run typecheck     # tsc --noEmit
 ```
+
+`test:integration` downloads VS Code the first time (~330 MB, cached in
+`.vscode-test/`) and needs a display — on a headless machine, prefix it with
+`xvfb-run -a`.
 
 Press <kbd>F5</kbd> to launch an Extension Development Host with the extension loaded.
 
@@ -78,7 +83,9 @@ engine is not this extension's job.
 
 ## Testing
 
-Tests run the **real engine** against **real HTML** and assert on the source
+Two suites, and both exist for a reason.
+
+`src/__tests__` runs the **real engine** against **real HTML** and assert on the source
 text at each position, not on line numbers:
 
 ```ts
@@ -94,6 +101,19 @@ the editor. Two rules follow from that:
 2. **Preview tests assert containment**, not appearance — the sandbox
    attributes, both CSP states, that a `<script>` in the email cannot escape the
    `srcdoc`, and that the escaped email round-trips character for character.
+
+`src/integration` runs inside a real VS Code and covers what the first suite
+structurally cannot: that the extension activates, that diagnostics reach the
+Problems panel on the right characters, that a lightbulb produces an edit that
+repairs the file, that a stylesheet's findings land in the stylesheet.
+
+It earned its place immediately. The first run failed all eleven tests because
+the bundle threw on load: `css-tree`'s ESM build calls
+`createRequire(import.meta.url)`, which is `undefined` once bundled to
+CommonJS, so the module died before `activate()` was called. Unit tests import
+the sources directly and never see the bundle, so nothing else in the project
+could have caught it — and it would have shipped as "the extension does
+nothing". `build.mjs` now resolves such packages to their CommonJS build.
 
 ## How to add a Quick Fix
 
@@ -112,9 +132,10 @@ lightbulb.
 
 - One concern per PR.
 - `npm test`, `npm run typecheck` and `npm run build` all clean.
+- `npm run test:integration` too, for anything touching activation, diagnostics,
+  code actions, hovers or the preview panel.
 - New behaviour comes with a test that would fail without it.
-- Say what you verified. "Tested in an Extension Development Host" is worth
-  writing down, because the VS Code layer is the part unit tests cannot reach.
+- Say what you verified.
 
 ### Commit Convention
 

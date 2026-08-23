@@ -139,11 +139,12 @@
     }
   },
   "scripts": {
-    "build": "esbuild src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node --target=node20",
-    "watch": "npm run build -- --sourcemap --watch",
-    "vscode:prepublish": "npm run build -- --minify",
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "vscode:prepublish": "node build.mjs --minify",
     "typecheck": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test src/__tests__",
+    "test:integration": "tsc -p tsconfig.test.json && vscode-test"
   },
   "dependencies": {
     "@emailens/engine": "^0.10.2"

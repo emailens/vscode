@@ -26,6 +26,10 @@ First release. Requires `@emailens/engine` 0.10.2.
 
 - **Status bar** showing the worst-scoring client, and `Emailens: Show Full Report` for per-client scores and the raw report.
 
+### Fixed
+
+- **The bundle threw on load, so the extension did nothing.** `css-tree`'s ESM build calls `createRequire(import.meta.url)` to read its own data files; bundled to CommonJS that is `undefined`, and the module died before `activate()` ran. Caught by the integration suite on its first run — unit tests import the sources directly and never load the bundle. `build.mjs` now resolves such packages to their CommonJS build.
+
 ### Known limits
 
 - Positions describe the HTML that was analysed. MJML, Maizzle and React Email are compiled first, so those files lint as fragments without positions ([engine#7](https://github.com/emailens/engine/issues/7)).
