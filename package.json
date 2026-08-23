@@ -147,7 +147,9 @@
     "vscode:prepublish": "node build.mjs --minify",
     "typecheck": "tsc --noEmit",
     "test": "bun test src/__tests__",
-    "test:integration": "tsc -p tsconfig.test.json && vscode-test"
+    "test:integration": "tsc -p tsconfig.test.json && vscode-test",
+    "package": "bunx @vscode/vsce package --no-dependencies",
+    "publish:marketplace": "bunx @vscode/vsce publish --no-dependencies"
   },
   "dependencies": {
     "@emailens/engine": "^0.10.3"

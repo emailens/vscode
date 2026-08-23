@@ -177,6 +177,12 @@ fix(preview): keep scroll position when the client changes
 chore: release 0.2.0
 ```
 
+## Releasing
+
+See [RELEASING.md](./RELEASING.md) — the order across the four repositories
+matters, and three of the Marketplace's requirements are only discoverable by
+running `vsce package`.
+
 ## Code of Conduct
 
 This project follows the [Contributor Covenant](./CODE_OF_CONDUCT.md).
