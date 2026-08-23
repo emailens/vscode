@@ -28,26 +28,30 @@ not kept current — this file is the status.
 - [x] Linked stylesheets analysed, with findings reported in the stylesheet
 - [x] Partials recognised, so whole-email checks don't fire on a fragment
 - [x] Project config via `.emailensrc` / `package.json#emailens`
-- [x] MJML and Maizzle templates, compiled with the workspace's own compiler
+- [x] MJML templates, compiled with the workspace's own compiler
 
 ## Considering
 
-### React Email sources
+### Maizzle and React Email sources
 
-MJML and Maizzle now compile and lint (see Shipped). React Email does not,
-because its templates are JavaScript: compiling one means executing it, with
-the workspace's React and its own imports, on every keystroke.
+MJML now compiles and lints (see Shipped). Neither of these does.
 
-**Why not now:** that is a sandboxing decision, not a plumbing one, and it
-deserves to be made deliberately rather than arrived at. The engine already has
-a `SandboxStrategy` for exactly this question; the work is deciding which
-strategy an editor should use and how a user opts in.
+**Maizzle:** version 6 moved to Vue single-file components — `render()` takes
+an SFC source or a path, not the `.html`-with-front-matter of Maizzle 4 and 5.
+Supporting it means deciding which major versions to serve and how to detect a
+`.vue` file that is an email, and rendering an SFC raises the same
+execute-the-user's-code question as React Email.
+
+**React Email:** its templates are JavaScript, so compiling one means executing
+it, with the workspace's React and its own imports, on every keystroke. That is
+a sandboxing decision rather than a plumbing one. The engine already has a
+`SandboxStrategy` for the question; the work is deciding which strategy an
+editor should use and how a user opts in.
 
 ### Per-character positions for compiled templates
 
-A finding in an MJML or Maizzle template is underlined only where its
-declaration is unambiguous in the source, and reported against the file
-otherwise.
+A finding in an MJML template is underlined only where its declaration is
+unambiguous in the source, and reported against the file otherwise.
 
 **Why not now:** it needs source maps out of the compile step
 ([engine#7](https://github.com/emailens/engine/issues/7)), which needs upstream

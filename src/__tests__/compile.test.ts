@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { auditEmail } from "@emailens/engine";
 import {
   COMPILE_TIMEOUT_MS,
@@ -13,58 +14,37 @@ import {
 } from "../compile";
 
 /**
- * These build a real workspace on disk with a real (tiny) compiler in its
- * `node_modules`, because the thing worth testing is that we load the
- * *workspace's* compiler and honour its contract — not that a mock returns
- * what a mock was told to return. The real `mjml` is 60MB and would make the
- * suite a download; a stub that speaks its exact protocol proves the same
- * thing about our side of the boundary.
+ * These run the **real** MJML compiler, in a real workspace on disk.
+ *
+ * An earlier version of this file used a stub that spoke what I assumed MJML's
+ * protocol was, and it passed while the code had two bugs the stub could not
+ * express: MJML returns HTML *and* a list of validation complaints, so treating
+ * any complaint as fatal threw away a working email — including for
+ * `font-size="1rem"`, the example in our own README. A stub tests that a mock
+ * returns what the mock was told to return. Only the real compiler tests the
+ * boundary.
+ *
+ * `mjml` is a devDependency for exactly this. It is 56MB, and it is worth it.
  */
 
 let root: string;
 let bare: string;
 
-/** Write a fake npm package exporting `body` as CommonJS. */
-function fakePackage(workspace: string, name: string, body: string) {
-  const dir = join(workspace, "node_modules", ...name.split("/"));
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "package.json"),
-    JSON.stringify({ name, version: "1.0.0", main: "index.cjs" }),
-  );
-  writeFileSync(join(dir, "index.cjs"), body);
+/** A workspace with the real mjml linked into its node_modules. */
+function workspaceWithMjml(): string {
+  const dir = mkdtempSync(join(tmpdir(), "emailens-ws-"));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "emails", version: "1.0.0" }));
+  mkdirSync(join(dir, "node_modules"), { recursive: true });
+  const real = dirname(createRequire(join(process.cwd(), "package.json")).resolve("mjml/package.json"));
+  symlinkSync(real, join(dir, "node_modules", "mjml"), "dir");
+  return dir;
 }
 
+const MJML = (attrs = "") =>
+  `<mjml><mj-body><mj-section><mj-column>\n  <mj-text ${attrs}>Hello</mj-text>\n</mj-column></mj-section></mj-body></mjml>`;
+
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "emailens-ws-"));
-  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "emails", version: "1.0.0" }));
-
-  // mjml's real contract: a default-exported function returning
-  // { html, errors }, where errors is how it reports malformed markup.
-  fakePackage(
-    root,
-    "mjml",
-    `module.exports = function mjml2html(source) {
-       if (source.includes("<mj-broken")) {
-         return { html: "", errors: [{ formattedMessage: "Line 3 of source: unknown tag mj-broken" }] };
-       }
-       if (source.includes("<mj-hang")) { return new Promise(() => {}); }
-       const text = /<mj-text[^>]*>([\\s\\S]*?)<\\/mj-text>/.exec(source);
-       const size = /font-size="([^"]+)"/.exec(source);
-       return { html: '<html><body><table><tr><td style="font-size:' +
-         (size ? size[1] : "13px") + '">' + (text ? text[1] : "") + '</td></tr></table></body></html>',
-         errors: [] };
-     };`,
-  );
-
-  fakePackage(
-    root,
-    "@maizzle/framework",
-    `exports.render = async function render(source, options) {
-       return { html: source.replace(/^---[\\s\\S]*?---\\s*/, "").replace("__CWD__", options.cwd) };
-     };`,
-  );
-
+  root = workspaceWithMjml();
   bare = mkdtempSync(join(tmpdir(), "emailens-bare-"));
   writeFileSync(join(bare, "package.json"), JSON.stringify({ name: "bare", version: "1.0.0" }));
 });
@@ -75,37 +55,29 @@ afterAll(() => {
 });
 
 describe("what format is this file", () => {
-  test("by extension", () => {
-    expect(formatOf("/e/welcome.mjml", "<mjml></mjml>")).toBe("mjml");
-    expect(formatOf("/e/welcome.html", "<html></html>")).toBe("html");
-  });
-
-  test("a Maizzle template is .html with front matter, so the content decides", () => {
-    const maizzle = "---\ntitle: Welcome\n---\n<x-main><p>Hi</p></x-main>";
-    expect(formatOf("/e/welcome.html", maizzle)).toBe("maizzle");
-    // A horizontal rule in the body is not front matter.
-    expect(formatOf("/e/welcome.html", "<html><body>\n---\n</body></html>")).toBe("html");
-    // Front matter has to close.
-    expect(formatOf("/e/welcome.html", "---\ntitle: Welcome\n<p>Hi</p>")).toBe("html");
-  });
-
-  test("a BOM and CRLF do not hide the front matter", () => {
-    expect(formatOf("/e/a.html", "﻿---\r\ntitle: x\r\n---\r\n<p>Hi</p>")).toBe("maizzle");
+  test("by extension, and nothing else", () => {
+    expect(formatOf("/e/welcome.mjml")).toBe("mjml");
+    expect(formatOf("/e/WELCOME.MJML")).toBe("mjml");
+    expect(formatOf("/e/welcome.html")).toBe("html");
+    expect(formatOf("/e/welcome.htm")).toBe("html");
+    // Maizzle 6 templates are Vue SFCs, not `.html` with front matter, and
+    // supporting them is its own decision. Until then a `.vue` file is not
+    // ours and a front-matter `.html` is linted as the HTML it mostly is.
+    expect(formatOf("/e/welcome.vue")).toBe("html");
   });
 });
 
 describe("resolving the workspace's compiler", () => {
   test("finds what the workspace installed", () => {
     expect(resolveCompiler(root, "mjml")).toContain("node_modules");
-    expect(resolveCompiler(root, "maizzle")).toContain("@maizzle");
   });
 
   test("does not fall back to our own node_modules", () => {
-    // The decisive case: this repo has @emailens/engine installed and the test
-    // workspace does not, so a resolver anchored at the wrong place would
-    // still find things. Neither compiler exists in `bare`.
+    // The decisive case, and the reason resolution is anchored at the
+    // workspace's package.json: this repo has mjml installed and the test
+    // workspace does not, so a resolver anchored in the wrong place would
+    // still find one and lint against a version the project never chose.
     expect(resolveCompiler(bare, "mjml")).toBeUndefined();
-    expect(resolveCompiler(bare, "maizzle")).toBeUndefined();
   });
 
   test("html needs no compiler", () => {
@@ -113,39 +85,71 @@ describe("resolving the workspace's compiler", () => {
   });
 });
 
-describe("compiling", () => {
+describe("compiling, against the real MJML", () => {
   test("html passes through untouched", async () => {
     const result = await compileInWorkspace("<html><body>hi</body></html>", "html", bare);
     expect(result).toEqual({ ok: true, html: "<html><body>hi</body></html>" });
   });
 
-  test("MJML becomes HTML the engine can analyse", async () => {
-    const source = `<mjml><mj-body><mj-section><mj-column>
-      <mj-text font-size="1rem">Hello</mj-text>
-    </mj-column></mj-section></mj-body></mjml>`;
-    const result = await compileInWorkspace(source, "mjml", root);
+  test("MJML becomes HTML the engine finds real problems in", async () => {
+    const result = await compileInWorkspace(MJML('font-size="1rem"'), "mjml", root);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.html).toContain("<table>");
+    expect(result.html).toContain("<table");
 
-    // The point of compiling: the finding is real and comes from the output.
+    // The whole point: the finding exists only in the output, and it is a true
+    // one — Outlook and Yahoo drop `rem`.
     const warnings = auditEmail(result.html).compatibility.warnings;
-    expect(warnings.some((w) => w.property === "font-size" && w.severity === "info")).toBe(true);
+    const rem = warnings.filter((w) => w.property === "font-size" && w.severity === "info");
+    expect(rem.length).toBeGreaterThan(0);
+    expect(rem.map((w) => w.client)).toContain("outlook-windows-legacy");
   });
 
-  test("Maizzle is given the workspace as its cwd, so <extends> can resolve", async () => {
-    // The one thing the extension must not do is what the engine's own Maizzle
-    // compiler does — reject layouts and partials. They are how real projects
-    // are written, and the file being compiled is the user's own.
-    const result = await compileInWorkspace("---\na: 1\n---\n<p>__CWD__</p>", "maizzle", root);
+  test("a validation complaint does not throw away a working email", async () => {
+    // MJML wants px and says so, then compiles `1rem` anyway. Failing here
+    // would discard 3.9KB of perfectly good HTML and report "did not compile"
+    // for a template that does. This is the bug the stub could not catch.
+    const result = await compileInWorkspace(MJML('font-size="1rem"'), "mjml", root);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.html).toContain(root);
-    expect(result.html).not.toContain("---");
+    expect(result.notes?.length).toBeGreaterThan(0);
+    expect(result.notes![0].message).toContain("font-size");
+    // Line 2 is where `<mj-text>` is in the helper, so this proves the line is
+    // MJML's real answer rather than a default of 1.
+    expect(result.notes![0].line).toBe(2);
+  });
+
+  test("a note carries no absolute path", () => {
+    // MJML's `formattedMessage` reads "Line 1 of /home/you/project (mj-text) —",
+    // which would put a machine-specific path in a diagnostic.
+    return compileInWorkspace(MJML('font-size="1rem"'), "mjml", root).then((result) => {
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      for (const note of result.notes ?? []) {
+        expect(note.message).not.toContain(root);
+        expect(note.message).not.toContain("/home");
+        expect(note.message).toContain("<mj-text>");
+      }
+    });
+  });
+
+  test("a clean template collects no notes", async () => {
+    const result = await compileInWorkspace(MJML('font-size="16px"'), "mjml", root);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.notes).toEqual([]);
+  });
+
+  test("markup MJML cannot parse at all is a failure", async () => {
+    const result = await compileInWorkspace("<p>not mjml at all</p>", "mjml", root);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("failed");
+    expect(result.message).toMatch(/mjml/i);
   });
 
   test("a compiler the workspace lacks is reported, with the command that fixes it", async () => {
-    const result = await compileInWorkspace("<mjml></mjml>", "mjml", bare);
+    const result = await compileInWorkspace(MJML(), "mjml", bare);
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.reason).toBe("missing");
@@ -153,20 +157,18 @@ describe("compiling", () => {
     expect(result.install).toBe(installHint("mjml"));
   });
 
-  test("MJML reports bad markup by returning errors, not by throwing", async () => {
-    const result = await compileInWorkspace("<mjml><mj-broken /></mjml>", "mjml", root);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.reason).toBe("failed");
-    expect(result.message).toContain("unknown tag mj-broken");
-    // The line the compiler blamed is carried through, so the diagnostic can
-    // land on it instead of on line 1.
-    expect(result.line).toBe(3);
-  });
-
   test("a compiler that never returns does not hang the editor", async () => {
+    const hangs = mkdtempSync(join(tmpdir(), "emailens-hang-"));
+    writeFileSync(join(hangs, "package.json"), JSON.stringify({ name: "h", version: "1.0.0" }));
+    const dir = join(hangs, "node_modules", "mjml");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "mjml", main: "index.cjs" }));
+    writeFileSync(join(dir, "index.cjs"), "module.exports = () => new Promise(() => {});");
+
     const started = Date.now();
-    const result = await compileInWorkspace("<mjml><mj-hang /></mjml>", "mjml", root, 200);
+    const result = await compileInWorkspace(MJML(), "mjml", hangs, 200);
+    rmSync(hangs, { recursive: true, force: true });
+
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.message).toContain("did not finish");
@@ -174,7 +176,6 @@ describe("compiling", () => {
   });
 
   test("the editor waits ten seconds by default", () => {
-    // Maizzle runs Tailwind and PostCSS, which is seconds on a real project.
     expect(COMPILE_TIMEOUT_MS).toBe(10_000);
   });
 });
@@ -185,7 +186,7 @@ describe("placing a finding back in the source", () => {
   // where its declaration is unambiguous.
 
   test("an MJML attribute, when there is exactly one", () => {
-    const source = `<mj-text font-size="1rem">Hi</mj-text>`;
+    const source = MJML('font-size="1rem"');
     const at = locateInSource(source, "font-size", "1rem")!;
     expect(source.slice(at.offset, at.offset + at.length)).toBe('font-size="1rem"');
   });
@@ -203,10 +204,22 @@ describe("placing a finding back in the source", () => {
     expect(locateInSource(source, "font-size", "1rem")).toBeUndefined();
   });
 
-  test("nothing, when the property is absent from the source", () => {
-    // The compiler generated it — `border-collapse` is in every MJML output
-    // and in no MJML source.
-    expect(locateInSource("<mjml><mj-body /></mjml>", "border-collapse")).toBeUndefined();
+  test("nothing, for a property the compiler generated and the author never wrote", async () => {
+    // The real risk this guards: MJML's output is full of declarations the
+    // template does not contain. Every property the engine reports on a clean
+    // template must fail to locate, or we would underline whatever in the
+    // source happened to share its name.
+    const source = MJML();
+    const result = await compileInWorkspace(source, "mjml", root);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const properties = new Set(
+      auditEmail(result.html).compatibility.warnings.map((w) => w.property),
+    );
+    expect(properties.size).toBeGreaterThan(0);
+    for (const property of properties) {
+      expect([property, locateInSource(source, property)]).toEqual([property, undefined]);
+    }
   });
 
   test("falls back to the property alone, still only when unique", () => {
@@ -216,10 +229,11 @@ describe("placing a finding back in the source", () => {
     ).toBeUndefined();
   });
 
-  test("a property whose name is a regex is matched literally", () => {
-    // Rule codes reach this function directly, and not all of them are CSS
-    // property names.
+  test("a rule code that is not a CSS property is matched literally", () => {
+    // Rule codes reach this function directly, and `img-missing-alt` is not a
+    // property name. A regex metacharacter must not become a wildcard.
     expect(() => locateInSource("<p>a+b</p>", "a+b")).not.toThrow();
     expect(locateInSource("<p>x</p>", "")).toBeUndefined();
+    expect(locateInSource("<img>", "img-missing-alt")).toBeUndefined();
   });
 });

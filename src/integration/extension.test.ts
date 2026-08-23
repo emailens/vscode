@@ -1,7 +1,7 @@
 import * as assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import * as vscode from "vscode";
 
 /**
@@ -360,37 +360,23 @@ function previewTab(): vscode.Tab | undefined {
 }
 
 /**
- * MJML and Maizzle sources.
+ * MJML sources, compiled by the real MJML.
  *
- * The compiler comes from the workspace, so this suite writes one into the
- * integration workspace's `node_modules` and then checks that the extension
- * found it, ran it, and reported findings from its output. A stub rather than
- * the real 60MB MJML: what is being tested is our side of that boundary, and
- * the stub speaks the same protocol.
+ * The compiler comes from the workspace, so this links the repo's own copy
+ * into the integration workspace's `node_modules` and checks that the bundled
+ * extension found it, ran it, and reported findings from its output. The real
+ * one rather than a stub: a stub of MJML is how the first version of this
+ * feature shipped two bugs.
  */
-suite("framework templates in a real editor", () => {
+suite("MJML templates in a real editor", () => {
   const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 
   suiteSetup(() => {
     assert.ok(workspace, "the integration suite needs a workspace folder open");
-    const dir = join(workspace!, "node_modules", "mjml");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, "package.json"),
-      JSON.stringify({ name: "mjml", version: "4.0.0", main: "index.cjs" }),
-    );
-    // Output an email whose only problem comes from the template's own
-    // attribute, so a finding proves the compile actually happened.
-    writeFileSync(
-      join(dir, "index.cjs"),
-      `module.exports = (source) => {
-         const size = /font-size="([^"]+)"/.exec(source);
-         return { errors: [], html: '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
-           '<title>Hi</title></head><body><table><tr>' +
-           '<td style="font-size:' + (size ? size[1] : "13px") + '">Hello</td>' +
-           '</tr></table></body></html>' };
-       };`,
-    );
+    const link = join(workspace!, "node_modules", "mjml");
+    mkdirSync(join(workspace!, "node_modules"), { recursive: true });
+    rmSync(link, { recursive: true, force: true });
+    symlinkSync(dirname(require.resolve("mjml/package.json")), link, "dir");
   });
 
   /** Open a file in the workspace folder and wait for diagnostics. */
@@ -420,6 +406,22 @@ suite("framework templates in a real editor", () => {
     );
   });
 
+  test("MJML's own complaint about the template is reported, on its line", async () => {
+    // Real MJML objects to `1rem` (it wants px) and compiles it anyway. The
+    // complaint is the most template-specific advice available, and treating
+    // it as a compile failure — which an earlier version did — would have
+    // thrown away a working email instead.
+    const document = await openInWorkspace(
+      "validation.mjml",
+      `<mjml><mj-body><mj-section><mj-column>\n  <mj-text font-size="1rem">Hello</mj-text>\n</mj-column></mj-section></mj-body></mjml>`,
+    );
+    const note = emailensDiagnostics(document.uri).find((d) => d.source === "emailens(mjml)");
+    assert.ok(note, "MJML's validation note did not reach the Problems panel");
+    assert.match(note!.message, /font-size/);
+    assert.equal(note!.range.start.line, 1, "the note should sit on the mj-text line");
+    assert.ok(!note!.message.includes(workspace!), "the note leaked an absolute path");
+  });
+
   test("a finding says when its position is the file rather than the declaration", async () => {
     const document = await openInWorkspace(
       "unmapped.mjml",
@@ -436,14 +438,12 @@ suite("framework templates in a real editor", () => {
     }
   });
 
-  test("a template the workspace cannot compile says so, once", async () => {
-    // Maizzle is not installed in the integration workspace. The honest
-    // outcome is one diagnostic naming the missing package, not silence and
-    // not a wall of findings against markup nobody compiled.
-    const document = await openInWorkspace("maizzle.html", "---\ntitle: Hi\n---\n<p>Hello</p>");
+  test("a template MJML cannot parse says so, once", async () => {
+    // The honest outcome is one diagnostic carrying the compiler's own error,
+    // not silence and not a wall of findings against markup nobody compiled.
+    const document = await openInWorkspace("broken.mjml", "<p>this is not mjml</p>");
     const found = emailensDiagnostics(document.uri);
     assert.equal(found.length, 1, `expected one diagnostic, got ${found.length}`);
-    assert.match(found[0].message, /@maizzle\/framework/);
-    assert.match(found[0].message, /npm install/);
+    assert.match(found[0].message, /mjml/i);
   });
 });

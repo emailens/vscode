@@ -26,10 +26,9 @@ checks — offline, no account, no network.
 
 ## Status
 
-**M1 complete, and MJML and Maizzle templates are in.** Linting as you type, a
-live per-client preview, Quick Fixes, support hovers, project config, emails
-split across files, and framework sources compiled with your project's own
-compiler. Hosted screenshots, share links and AI fixes are next; see
+**M1 complete, and MJML templates are in.** Linting as you type, a live
+per-client preview, Quick Fixes, support hovers, project config, emails split
+across files, and MJML sources compiled with your project's own compiler. Hosted screenshots, share links and AI fixes are next; see
 [docs/SCOPE.md](docs/SCOPE.md) for the plan.
 
 ## Preview
@@ -63,36 +62,39 @@ it. What the fragment can get wrong on its own, it is still told about.
 
 What is *not* covered: Handlebars, Liquid and friends (`{{> header }}`,
 `{% include %}`) are not resolved, because the extension does not guess at your
-template engine. MJML and Maizzle *are* compiled, with your own compiler — see
-below. For anything else, lint the built output, in the editor or with
+template engine. MJML *is* compiled, with your own compiler — see below. For
+anything else, lint the built output, in the editor or with
 [`@emailens/cli`](https://github.com/emailens/cli) in CI.
 
-## MJML and Maizzle
+## MJML
 
-An `.mjml` file, or a `.html` file with Maizzle front matter, is compiled before
-analysis and then linted and previewed like any other email. Outlook's Word
-engine on your actual MJML template, without a build step and without leaving
-the editor.
+An `.mjml` file is compiled before analysis and then linted and previewed like
+any other email. Outlook's Word engine on your actual MJML template, without a
+build step and without leaving the editor.
 
-**Your compiler, not ours.** The extension resolves `mjml` or
-`@maizzle/framework` from *your* `node_modules`, so the output it lints is the
-output your build produces. Nothing is bundled: MJML alone is larger than this
-whole extension, and a pinned copy would be the wrong version. A workspace
-without the compiler installed is told which package to add, rather than
-quietly linting nothing. Maizzle gets your project as its working directory, so
-`<extends>` and `<include>` resolve against your real layouts and partials.
+**Your compiler, not ours.** The extension resolves `mjml` from *your*
+`node_modules`, so the output it lints is the output your build produces.
+Nothing is bundled: MJML installs 56MB of dependencies, more than this whole
+extension, and a pinned copy would be the wrong version. A workspace without it
+is told which package to add, rather than quietly linting nothing.
+
+**MJML's own complaints come through too.** It objects to `font-size="1rem"`
+because it wants px, and compiles it anyway — that note lands in the Problems
+panel on the line it belongs to. A template that MJML merely disapproves of
+still gets linted; only one it cannot parse at all is reported as a failure.
 
 **Positions are earned, not guessed.** Compiling loses the map from output back
 to source, so a finding is underlined only where its declaration occurs exactly
 once in your template. Everything else is reported against the file and says so
 — `(in the compiled output)`. Two plausible places to point means guessing, and
 an underline on the wrong characters reads as a fact. Per-character positions
-for compiled sources need source maps out of the compile step
+need source maps out of the compile step
 ([engine#7](https://github.com/emailens/engine/issues/7)).
 
-React Email templates are JavaScript, and compiling one means executing it.
-That deserves its own decision about sandboxing rather than a quiet `import()`
-on every keystroke, so for now lint the built output.
+**Not yet: Maizzle and React Email.** Maizzle 6 templates are Vue single-file
+components, which is a different question from compiling markup and deserves
+its own answer. React Email templates are JavaScript, so compiling one means
+executing it. For both, lint the built output for now.
 
 ## Quick Fixes
 

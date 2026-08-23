@@ -1,7 +1,7 @@
 {
   "name": "emailens",
-  "displayName": "Emailens \u2014 Email Rendering Linter",
-  "description": "See which email clients your HTML breaks in, while you write it. 250+ CSS properties across 21 clients, offline.",
+  "displayName": "Emailens — Email Rendering Linter",
+  "description": "See which email clients your HTML breaks in, while you write it. HTML and MJML checked against 255 CSS and HTML features across 21 clients, offline.",
   "version": "0.1.0",
   "publisher": "emailens",
   "license": "MIT",
@@ -70,7 +70,7 @@
             "**/*.htm",
             "**/*.mjml"
           ],
-          "markdownDescription": "Glob patterns to lint. Keeps the linter out of HTML that isn't email \u2014 set this to e.g. `emails/**/*.html` for a mixed repo."
+          "markdownDescription": "Glob patterns to lint. Keeps the linter out of HTML that isn't email — set this to e.g. `emails/**/*.html` for a mixed repo."
         },
         "emailens.run": {
           "type": "string",
@@ -127,7 +127,7 @@
         "emailens.resolveStylesheetLinks": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Read local `<link rel=\"stylesheet\">` files and analyse the email with that CSS folded in, reporting findings in the stylesheet itself. The link is still reported separately \u2014 email clients drop external stylesheets, so a build step has to inline it before sending."
+          "markdownDescription": "Read local `<link rel=\"stylesheet\">` files and analyse the email with that CSS folded in, reporting findings in the stylesheet itself. The link is still reported separately — email clients drop external stylesheets, so a build step has to inline it before sending."
         }
       }
     },
@@ -154,9 +154,14 @@
   },
   "devDependencies": {
     "@types/bun": "^1.3.14",
+    "@types/mocha": "^10.0.10",
     "@types/node": "^25.3.0",
     "@types/vscode": "^1.90.0",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.1.0",
     "esbuild": "^0.24.0",
+    "mjml": "^5.4.0",
+    "mocha": "^11.8.0",
     "typescript": "^5.9.3"
   },
   "icon": "docs/icon.png",

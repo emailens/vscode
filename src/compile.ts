@@ -1,5 +1,5 @@
 /**
- * Compiling MJML and Maizzle sources before analysis.
+ * Compiling MJML sources before analysis.
  *
  * Free of the `vscode` module, so the interesting decisions — which format a
  * file is, whether the workspace can compile it, where a finding in the output
@@ -7,18 +7,18 @@
  *
  * Three rules shape this file.
  *
- * **The compiler comes from the workspace, never from us.** MJML alone is
- * megabytes, and Maizzle pulls in Tailwind and PostCSS; bundling either would
- * dwarf the extension and still be the wrong version. A project's own compiler
- * is the one whose output actually gets sent, so that is the one we run. A
- * workspace without it is told so rather than silently skipped.
+ * **The compiler comes from the workspace, never from us.** MJML installs 56MB
+ * of dependencies — larger than this whole extension — and a pinned copy would
+ * be the wrong version anyway. A project's own compiler is the one whose output
+ * actually gets sent, so that is the one we run. A workspace without it is told
+ * so rather than silently skipped.
  *
- * **We do not use the engine's own compilers, deliberately.** They exist to
- * serve a hosted API, where the input is a stranger's, so they reject
- * `<extends>`, `<include>` and every other Maizzle directive that reads the
- * file system. That is right there and wrong here: the source is the user's
- * own file in their own workspace, layouts and partials are how real Maizzle
- * projects are written, and the editor already reads those files to show them.
+ * **MJML validation notes are findings, not failures.** With `validationLevel:
+ * "soft"` MJML returns HTML *and* a list of complaints, and a template can be
+ * perfectly renderable while collecting several. `font-size="1rem"` is one:
+ * MJML objects (it wants px) and compiles it anyway. Treating any entry in
+ * `errors` as fatal throws away a working email, so a compile fails only when
+ * no HTML came back.
  *
  * **A position is either earned or absent.** Compiling loses the mapping from
  * output back to source, and the engine has no source maps yet
@@ -30,12 +30,10 @@
  */
 import { createRequire } from "node:module";
 import { extname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 /** The formats this extension can analyse. */
-export type Format = "html" | "mjml" | "maizzle";
-
-/** Formats that have to be compiled before the engine sees them. */
-export const COMPILED_FORMATS: readonly Format[] = ["mjml", "maizzle"];
+export type Format = "html" | "mjml";
 
 /** How long a compile may take before we stop waiting for it. */
 export const COMPILE_TIMEOUT_MS = 10_000;
@@ -43,24 +41,25 @@ export const COMPILE_TIMEOUT_MS = 10_000;
 /** The npm package each format needs, and what to tell someone who lacks it. */
 const COMPILERS: Record<Exclude<Format, "html">, { module: string; install: string }> = {
   mjml: { module: "mjml", install: "npm install --save-dev mjml" },
-  maizzle: { module: "@maizzle/framework", install: "npm install --save-dev @maizzle/framework" },
 };
 
-/**
- * Maizzle templates are `.html` with YAML front matter, so the extension alone
- * cannot tell one from an ordinary email. The front matter can.
- */
-const FRONT_MATTER = /^﻿?---\r?\n[\s\S]*?\r?\n---/;
+/** What format is this file? */
+export function formatOf(filePath: string): Format {
+  return extname(filePath).toLowerCase() === ".mjml" ? "mjml" : "html";
+}
 
-/** What format is this file, by extension and then by content? */
-export function formatOf(filePath: string, source: string): Format {
-  if (extname(filePath).toLowerCase() === ".mjml") return "mjml";
-  return FRONT_MATTER.test(source) ? "maizzle" : "html";
+/** Something the compiler wants to say about a template it compiled anyway. */
+export interface CompileNote {
+  message: string;
+  /** 1-based, when the compiler named a line. */
+  line?: number;
 }
 
 export interface CompileSuccess {
   ok: true;
   html: string;
+  /** MJML's validation complaints. Worth reporting; not worth failing over. */
+  notes?: CompileNote[];
 }
 
 export interface CompileFailure {
@@ -125,12 +124,11 @@ export async function compileInWorkspace(
   }
 
   try {
-    const html = await withTimeout(
-      format === "mjml" ? runMjml(resolved, source) : runMaizzle(resolved, source, workspaceRoot),
+    return await withTimeout(
+      runMjml(resolved, source),
       `${COMPILERS[format].module} did not finish within ${timeoutMs / 1000}s.`,
       timeoutMs,
     );
-    return { ok: true, html };
   } catch (err) {
     return { ok: false, reason: "failed", ...describe(err) };
   }
@@ -151,31 +149,34 @@ function describe(err: unknown): { message: string; line?: number } {
   return match ? { message, line: Number(match[1]) } : { message };
 }
 
-async function runMjml(resolved: string, source: string): Promise<string> {
-  const mod = await import(resolved);
+async function runMjml(resolved: string, source: string): Promise<CompileSuccess> {
+  const mod = await import(pathToFileURL(resolved).href);
   const mjml2html = mod.default?.default ?? mod.default ?? mod;
   if (typeof mjml2html !== "function") throw new Error("mjml exposes no callable export.");
   const result = await mjml2html(source, { validationLevel: "soft" });
-  // MJML reports malformed markup rather than throwing, and a template that
-  // will not compile is a real problem that belongs in the Problems panel.
-  if (result?.errors?.length) {
-    const first = result.errors[0];
-    throw new Error(first.formattedMessage ?? first.message ?? "MJML failed to compile.");
+
+  if (typeof result?.html !== "string" || result.html === "") {
+    const first = result?.errors?.[0];
+    throw new Error(first?.formattedMessage ?? first?.message ?? "mjml returned no HTML.");
   }
-  if (typeof result?.html !== "string") throw new Error("mjml returned no HTML.");
-  return result.html;
+  return { ok: true, html: result.html, notes: notesFrom(result.errors) };
 }
 
-async function runMaizzle(resolved: string, source: string, workspaceRoot: string): Promise<string> {
-  const mod = await import(resolved);
-  const render = mod.render ?? mod.default?.render;
-  if (typeof render !== "function") throw new Error("@maizzle/framework exposes no render().");
-  // `cwd` is what lets <extends> and <include> find the project's layouts and
-  // partials — the whole reason for running the workspace's own compiler.
-  const result = await render(source, { cwd: workspaceRoot, locals: {} });
-  const html = typeof result === "string" ? result : result?.html;
-  if (typeof html !== "string") throw new Error("@maizzle/framework returned no HTML.");
-  return html;
+/**
+ * MJML's validation complaints, as things to show the author.
+ *
+ * `formattedMessage` reads "Line 3 of /abs/path/to/file (mj-text) — …", which
+ * puts a machine-specific path in a diagnostic. The line is worth keeping and
+ * the path is not, so this takes the structured fields instead.
+ */
+function notesFrom(errors: unknown): CompileNote[] {
+  if (!Array.isArray(errors)) return [];
+  return errors.flatMap((e) => {
+    const message = typeof e?.message === "string" ? e.message : undefined;
+    if (!message) return [];
+    const tag = typeof e?.tagName === "string" ? `<${e.tagName}> ` : "";
+    return [{ message: `${tag}${message}`, line: typeof e?.line === "number" ? e.line : undefined }];
+  });
 }
 
 /**

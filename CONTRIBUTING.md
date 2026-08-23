@@ -40,7 +40,7 @@ src/
 ├── fixes.ts              # A finding → a concrete edit, or an engine snippet to copy
 ├── hover.ts              # The property under the cursor → its support table
 ├── sharded.ts            # Linked stylesheets and partials (see below)
-├── compile.ts            # MJML/Maizzle, via the workspace's own compiler
+├── compile.ts            # MJML, via the workspace's own compiler
 ├── workspace-config.ts   # .emailensrc / package.json#emailens over editor settings
 ├── preview/
 │   ├── content.ts        # The webview's markup — CSP, sandbox, escaping
@@ -83,26 +83,31 @@ An email is usually not one file, so `sharded.ts` handles two cases:
 Handlebars and Liquid includes are deliberately not resolved. Guessing at
 someone's template engine is not this extension's job.
 
-### Framework templates
+### MJML
 
-MJML and Maizzle are, though, because they have one compiler each and it is
-already in the project. `compile.ts` holds three decisions worth knowing:
+MJML is, though, because it has one compiler and it is already in the project.
+`compile.ts` holds three decisions worth knowing:
 
 - **The compiler is resolved from the workspace**, with `createRequire`
   anchored at the workspace's `package.json`. Bundling MJML would more than
-  double the extension and still pin the wrong version. The unit tests build a
-  real temp workspace with a stub compiler in its `node_modules` and assert
-  that a workspace *without* one resolves to nothing — the failure mode being
-  a resolver that quietly finds our copy instead.
-- **We do not reuse the engine's compilers.** They reject `<extends>`,
-  `<include>` and every other Maizzle directive that touches the file system,
-  which is correct for a hosted API taking a stranger's input and wrong for a
-  file the user already has open. Here the workspace is the working directory.
+  double the extension and still pin the wrong version. The tests assert that a
+  workspace *without* one resolves to nothing — the failure mode being a
+  resolver that quietly finds our copy instead.
+- **Validation notes are findings, not failures.** MJML returns HTML *and* a
+  list of complaints; a template can be entirely renderable and still collect
+  several. Fail only when no HTML came back.
 - **A position is earned or absent.** Compiling loses the map back to source,
   so a finding is placed only where its declaration occurs exactly once in the
   template. Everything else says `(in the compiled output)` and sits on the
   file. If you are tempted to anchor the rest at line 1, don't: an underline
   on the wrong characters reads as a fact.
+
+**Test against the real MJML, not a stub.** `mjml` is a devDependency for this
+reason. The first version of this feature was tested against a stub that spoke
+the protocol I assumed MJML had, and it passed with two bugs in it: any
+validation complaint was treated as fatal, so `font-size="1rem"` — the example
+in our own README — reported "did not compile" while throwing away 3.9KB of
+working HTML. A stub proves a mock returns what the mock was told to return.
 
 ## Testing
 
@@ -129,9 +134,10 @@ the editor. Two rules follow from that:
 structurally cannot: that the extension activates, that diagnostics reach the
 Problems panel on the right characters, that a lightbulb produces an edit that
 repairs the file, that a stylesheet's findings land in the stylesheet, and that
-an `.mjml` file is compiled by the workspace's compiler and linted from its
-output. It opens `src/integration/workspace` as a real folder, because "the
-workspace's compiler" is only a meaningful phrase when a workspace is open.
+an `.mjml` file is compiled by the real MJML from the workspace's
+`node_modules` and linted from its output. It opens
+`src/integration/workspace` as a real folder, because "the workspace's
+compiler" is only a meaningful phrase when a workspace is open.
 
 It earned its place immediately. The first run failed all of it because
 the bundle threw on load: `css-tree`'s ESM build calls

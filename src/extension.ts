@@ -39,6 +39,8 @@ const reports = new Map<string, AuditReport>();
  * template does not compile.
  */
 const compiled = new Map<string, string>();
+/** The compiler's own complaints about a template it compiled anyway. */
+const compileNotes = new Map<string, vscode.Diagnostic[]>();
 /** Content hash per document, so an edit that changes nothing costs nothing. */
 const hashes = new Map<string, string>();
 const timers = new Map<string, NodeJS.Timeout>();
@@ -52,7 +54,7 @@ export function activate(context: vscode.ExtensionContext) {
   output = vscode.window.createOutputChannel("Emailens");
   // A compiled template previews as its output, not as its source.
   preview.useSource((document) =>
-    formatOf(document.uri.fsPath, document.getText()) === "html"
+    formatOf(document.uri.fsPath) === "html"
       ? document.getText()
       : compiled.get(document.uri.toString()),
   );
@@ -74,7 +76,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
       // A framework template is compiled on the lint path. Run it first so the
       // preview has an email to show rather than an empty panel.
-      if (formatOf(editor.document.uri.fsPath, editor.document.getText()) !== "html") {
+      if (formatOf(editor.document.uri.fsPath) !== "html") {
         await lint(editor.document);
       }
       preview.open(editor.document, context);
@@ -261,7 +263,7 @@ async function lint(document: vscode.TextDocument) {
   // MJML and Maizzle sources are compiled before the engine sees them, using
   // the workspace's own compiler. Everything downstream then works on HTML the
   // author did not write, which is why positions are handled differently.
-  const format = formatOf(document.uri.fsPath, text);
+  const format = formatOf(document.uri.fsPath);
   let merged: { html: string; segments: Segment[] };
 
   if (format === "html") {
@@ -324,6 +326,7 @@ function forget(document: vscode.TextDocument) {
   hashes.delete(key);
   reports.delete(key);
   compiled.delete(key);
+  compileNotes.delete(key);
   diagnostics.delete(document.uri);
 }
 
@@ -462,7 +465,25 @@ async function compileForAnalysis(
   }
 
   const result = await compileInWorkspace(text, format, root);
-  if (result.ok) return result.html;
+  if (result.ok) {
+    // MJML's own complaints about the template — "font-size only accepts px" —
+    // are the most template-specific advice available and are lost otherwise.
+    compileNotes.set(
+      document.uri.toString(),
+      (result.notes ?? []).map((note) => {
+        const at = note.line && note.line >= 1 && note.line <= document.lineCount ? note.line - 1 : 0;
+        const diagnostic = new vscode.Diagnostic(
+          document.lineAt(at).range,
+          note.message,
+          vscode.DiagnosticSeverity.Warning,
+        );
+        diagnostic.source = `emailens(${format})`;
+        return diagnostic;
+      }),
+    );
+    return result.html;
+  }
+  compileNotes.delete(document.uri.toString());
 
   const message =
     result.reason === "missing"
@@ -510,7 +531,7 @@ function publishCompiled(
   format: Exclude<Format, "html">,
 ) {
   const source = document.getText();
-  const list: vscode.Diagnostic[] = [];
+  const list: vscode.Diagnostic[] = [...(compileNotes.get(document.uri.toString()) ?? [])];
   // Occurrences of one rule collapse: they were distinct positions in the
   // generated HTML, and here they would be the same position repeated.
   const seen = new Set<string>();
