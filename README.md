@@ -9,8 +9,8 @@
 
 [![CI](https://github.com/emailens/vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/emailens/vscode/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
-[![tests](https://img.shields.io/badge/tests-184%20passing-brightgreen)]()
-[![engine](https://img.shields.io/badge/%40emailens%2Fengine-0.10.3-informational)](https://github.com/emailens/engine)
+[![tests](https://img.shields.io/badge/tests-188%20passing-brightgreen)]()
+[![engine](https://img.shields.io/badge/%40emailens%2Fengine-0.10.4-informational)](https://github.com/emailens/engine)
 [![GitHub stars](https://img.shields.io/github/stars/emailens/vscode?style=flat)](https://github.com/emailens/vscode/stargazers)
 
 [Preview](#preview) · [Split Across Files](#emails-split-across-files) · [MJML](#mjml) · [Quick Fixes](#quick-fixes) · [Severity](#severity-per-rule) · [Ignoring a Finding](#ignoring-a-finding) · [Settings](#settings) · [Roadmap](./ROADMAP.md) · [The State of Email CSS](https://emailens.dev/email-css/report)
@@ -212,6 +212,19 @@ the exact source that caused it:
 
 A rule broken by twelve elements underlines twelve elements, not one — the
 engine records every occurrence, and each gets its own squiggle.
+
+## Reading about a rule
+
+Every finding that caniemail documents links to its page from the Problems
+panel and the hover — click `border-radius` and you get
+[the support table](https://www.caniemail.com/features/css-border-radius/)
+rather than a search box. 250 of the 255 features have one. The rules that are
+ours rather than caniemail's, like `img-missing-alt`, have no page and stay
+plain text: a link to a 404 is worse than no link.
+
+A finding reported in a linked stylesheet says which email pulled it in. Open
+`styles.css` on its own and the Problems panel used to be a list of email
+problems with no email in sight.
 
 ## Settings
 

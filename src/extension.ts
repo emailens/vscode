@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { auditEmail, EMAIL_CLIENTS, MAX_HTML_SIZE } from "@emailens/engine";
 import type { AuditOptions, AuditReport } from "@emailens/engine";
 import { toFindings, worstClient, type Finding } from "./report";
+import { featureUrl } from "@emailens/engine";
 import * as preview from "./preview/panel";
 import { repairFor, snippetFor, type Edit } from "./fixes";
 import { declarationAt, supportMarkdown } from "./hover";
@@ -561,6 +562,20 @@ async function publish(
     const diagnostic = new vscode.Diagnostic(range, finding.message, severityOf(finding.severity));
     diagnostic.source = `emailens(${finding.source})`;
     diagnostic.code = finding.code;
+    describe(diagnostic, finding.code);
+
+    // A finding in a linked stylesheet says nothing about which email pulled
+    // it in. Open `styles.css` on its own and the Problems panel is a list of
+    // email problems with no email in sight — this is what
+    // `relatedInformation` is actually for.
+    if (target !== document) {
+      diagnostic.relatedInformation = [
+        new vscode.DiagnosticRelatedInformation(
+          new vscode.Location(document.uri, new vscode.Position(0, 0)),
+          `linked from ${vscode.workspace.asRelativePath(document.uri)}`,
+        ),
+      ];
+    }
 
     const key = target.uri.toString();
     if (!byFile.has(key)) {
@@ -721,6 +736,7 @@ function publishCompiled(
     );
     diagnostic.source = `emailens(${finding.source})`;
     diagnostic.code = finding.code;
+    describe(diagnostic, finding.code);
     list.push(diagnostic);
   }
 
@@ -753,6 +769,38 @@ function noteSuppressions(
     return;
   }
   suppressed.set(key, { silenced, stale: suppressions?.unused() ?? [] });
+}
+
+/**
+ * Turn the rule code into a link, where caniemail has a page for it.
+ *
+ * VS Code renders the object form of `code` as a link in the Problems panel
+ * and the hover, which is where every other linter sends people to read about
+ * a rule. Ours was a dead string: someone wanting to know *why* Outlook drops
+ * `border-radius` had nowhere to click.
+ *
+ * Only where a real page exists. The engine ships the URLs rather than
+ * deriving them — `<abbr>` is `html-abbr`, `:hover` is
+ * `css-pseudo-class-hover` — because a link to a 404 is worse than none, and
+ * the rule ids that are ours rather than caniemail's (`img-missing-alt`) have
+ * no page and stay plain strings.
+ */
+function describe(diagnostic: vscode.Diagnostic, code: string) {
+  const href = featureUrl(code);
+  if (href) diagnostic.code = { value: code, target: vscode.Uri.parse(href) };
+}
+
+/**
+ * The rule a diagnostic is for, whichever shape its `code` is in.
+ *
+ * Linked findings carry `{ value, target }`; the rest carry a bare string.
+ * Everything that dispatches on the rule has to go through here, or a linked
+ * finding silently stops matching and its Quick Fix disappears.
+ */
+function ruleOf(diagnostic: vscode.Diagnostic): string {
+  const code = diagnostic.code;
+  if (code && typeof code === "object" && "value" in code) return String(code.value);
+  return String(code ?? "");
 }
 
 function severityOf(severity: Finding["severity"]): vscode.DiagnosticSeverity {
@@ -849,7 +897,7 @@ function fixAllEdit(document: vscode.TextDocument): vscode.WorkspaceEdit | undef
 
   for (const diagnostic of diagnostics.get(document.uri) ?? []) {
     if (!String(diagnostic.source ?? "").startsWith("emailens")) continue;
-    const repair = repairFor(text, String(diagnostic.code ?? ""), locOf(document, diagnostic));
+    const repair = repairFor(text, ruleOf(diagnostic), locOf(document, diagnostic));
     // Only what `repairFor` will do mechanically. The copy-a-snippet actions
     // need judgement, and fix-all must not quietly become fix-all-plus-guesses
     // in a file someone is about to send.
@@ -968,7 +1016,7 @@ class EmailensFixes implements vscode.CodeActionProvider {
       if (!String(diagnostic.source ?? "").startsWith("emailens")) continue;
       if (!diagnostic.range.intersection(range)) continue;
 
-      const rule = String(diagnostic.code ?? "");
+      const rule = ruleOf(diagnostic);
       const repair = repairFor(text, rule, locOf(document, diagnostic));
       if (repair) actions.push(editAction(document, diagnostic, repair));
 

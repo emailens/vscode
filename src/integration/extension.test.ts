@@ -57,6 +57,19 @@ function emailensDiagnostics(uri: vscode.Uri): vscode.Diagnostic[] {
     .filter((d) => String(d.source ?? "").startsWith("emailens"));
 }
 
+/**
+ * The rule a diagnostic is for.
+ *
+ * Findings with a caniemail page carry `code` as `{ value, target }` so the
+ * Problems panel can link it; the rest carry a bare string. Comparing against
+ * `d.code` directly matches only half of them.
+ */
+function codeOf(d: vscode.Diagnostic): string {
+  const code = d.code;
+  if (code && typeof code === "object" && "value" in code) return String(code.value);
+  return String(code ?? "");
+}
+
 suite("the extension in a real editor", () => {
   suiteSetup(() => {
     folder = mkdtempSync(join(tmpdir(), "emailens-integration-"));
@@ -77,7 +90,7 @@ suite("the extension in a real editor", () => {
 
   test("a diagnostic underlines the characters that caused it", async () => {
     const document = await openLinted("range.html", EMAIL);
-    const link = emailensDiagnostics(document.uri).find((d) => d.code === "insecure-link");
+    const link = emailensDiagnostics(document.uri).find((d) => codeOf(d) === "insecure-link");
     assert.ok(link, "the insecure link was not reported");
 
     // The range is what the user sees. Assert on the text inside it.
@@ -87,21 +100,21 @@ suite("the extension in a real editor", () => {
 
   test("a CSS finding lands on the declaration inside the <style> block", async () => {
     const document = await openLinted("css.html", EMAIL);
-    const radius = emailensDiagnostics(document.uri).find((d) => d.code === "border-radius");
+    const radius = emailensDiagnostics(document.uri).find((d) => codeOf(d) === "border-radius");
     assert.ok(radius, "border-radius was not reported");
     assert.equal(document.getText(radius!.range), "border-radius: 8px");
   });
 
   test("one finding names several clients rather than stacking squiggles", async () => {
     const document = await openLinted("clients.html", EMAIL);
-    const radius = emailensDiagnostics(document.uri).filter((d) => d.code === "border-radius");
+    const radius = emailensDiagnostics(document.uri).filter((d) => codeOf(d) === "border-radius");
     assert.equal(radius.length, 1, "the same property was reported more than once for one position");
     assert.match(radius[0].message, /not supported in/);
   });
 
   test("a Quick Fix is offered, and applying it repairs the source", async () => {
     const document = await openLinted("fix.html", EMAIL);
-    const link = emailensDiagnostics(document.uri).find((d) => d.code === "insecure-link");
+    const link = emailensDiagnostics(document.uri).find((d) => codeOf(d) === "insecure-link");
     assert.ok(link);
 
     const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
@@ -135,13 +148,13 @@ suite("the extension in a real editor", () => {
 
   test("editing the document updates the diagnostics", async () => {
     const document = await openLinted("edit.html", EMAIL);
-    assert.ok(emailensDiagnostics(document.uri).some((d) => d.code === "insecure-link"));
+    assert.ok(emailensDiagnostics(document.uri).some((d) => codeOf(d) === "insecure-link"));
 
     const editor = await vscode.window.showTextDocument(document);
     const at = document.positionAt(EMAIL.indexOf("http://") + 4);
     await editor.edit((builder) => builder.insert(at, "s"));
 
-    await waitFor(() => !emailensDiagnostics(document.uri).some((d) => d.code === "insecure-link"));
+    await waitFor(() => !emailensDiagnostics(document.uri).some((d) => codeOf(d) === "insecure-link"));
   });
 
   test("a stylesheet's problems are reported in the stylesheet", async () => {
@@ -161,14 +174,14 @@ suite("the extension in a real editor", () => {
     await waitFor(() => emailensDiagnostics(cssUri).length > 0);
 
     const css = await vscode.workspace.openTextDocument(cssUri);
-    const radius = emailensDiagnostics(cssUri).find((d) => d.code === "border-radius");
+    const radius = emailensDiagnostics(cssUri).find((d) => codeOf(d) === "border-radius");
     assert.ok(radius, "the finding was not reported in the stylesheet");
     assert.equal(css.getText(radius!.range), "border-radius: 8px");
   });
 
   test("a partial is not judged as a whole email", async () => {
     const document = await openLinted("partial.html", '<td><a href="http://x.test">Track</a></td>');
-    const codes = emailensDiagnostics(document.uri).map((d) => String(d.code));
+    const codes = emailensDiagnostics(document.uri).map((d) => codeOf(d));
 
     // What the fragment gets wrong is still reported…
     assert.ok(codes.includes("insecure-link"));
@@ -245,7 +258,7 @@ suite("the extension in a real editor", () => {
 
     const remaining = emailensDiagnostics(document.uri);
     for (const rule of ["insecure-link", "img-missing-alt", "unresolved-variable", "border-radius"]) {
-      assert.ok(!remaining.some((d) => d.code === rule), `${rule} survived the rewrite`);
+      assert.ok(!remaining.some((d) => codeOf(d) === rule), `${rule} survived the rewrite`);
     }
   });
 
@@ -289,17 +302,17 @@ suite("the extension in a real editor", () => {
   test("a setting change re-lints the open documents", async () => {
     const document = await openLinted("settings.html", EMAIL);
     const config = vscode.workspace.getConfiguration("emailens");
-    assert.ok(emailensDiagnostics(document.uri).some((d) => d.code === "border-radius"));
+    assert.ok(emailensDiagnostics(document.uri).some((d) => codeOf(d) === "border-radius"));
 
     try {
       // border-radius is fine in Gmail, so narrowing to it must remove the
       // finding — and must do so without the file being touched.
       await config.update("clients", ["gmail-web"], vscode.ConfigurationTarget.Global);
-      await waitFor(() => !emailensDiagnostics(document.uri).some((d) => d.code === "border-radius"));
+      await waitFor(() => !emailensDiagnostics(document.uri).some((d) => codeOf(d) === "border-radius"));
     } finally {
       await config.update("clients", undefined, vscode.ConfigurationTarget.Global);
     }
-    await waitFor(() => emailensDiagnostics(document.uri).some((d) => d.code === "border-radius"));
+    await waitFor(() => emailensDiagnostics(document.uri).some((d) => codeOf(d) === "border-radius"));
   });
 
   test("a rule can be demoted or switched off without losing its category", async () => {
@@ -308,34 +321,34 @@ suite("the extension in a real editor", () => {
     const settings = vscode.workspace.getConfiguration("emailens");
     const document = await openLinted("severity.html", EMAIL);
 
-    const before = emailensDiagnostics(document.uri).find((d) => d.code === "insecure-link");
+    const before = emailensDiagnostics(document.uri).find((d) => codeOf(d) === "insecure-link");
     assert.ok(before);
     assert.notEqual(before!.severity, vscode.DiagnosticSeverity.Error);
     const otherLinkFindings = emailensDiagnostics(document.uri).filter(
-      (d) => String(d.source).startsWith("emailens") && d.code !== "insecure-link",
+      (d) => String(d.source).startsWith("emailens") && codeOf(d) !== "insecure-link",
     ).length;
 
     try {
       await settings.update("rules", { "insecure-link": "error" }, true);
       await waitFor(() =>
         emailensDiagnostics(document.uri).some(
-          (d) => d.code === "insecure-link" && d.severity === vscode.DiagnosticSeverity.Error,
+          (d) => codeOf(d) === "insecure-link" && d.severity === vscode.DiagnosticSeverity.Error,
         ),
       );
 
       await settings.update("rules", { "insecure-link": "off" }, true);
       await waitFor(() =>
-        emailensDiagnostics(document.uri).every((d) => d.code !== "insecure-link"),
+        emailensDiagnostics(document.uri).every((d) => codeOf(d) !== "insecure-link"),
       );
       // And only that rule went: the rest of its category is still reported.
       assert.equal(
-        emailensDiagnostics(document.uri).filter((d) => d.code !== "insecure-link").length,
+        emailensDiagnostics(document.uri).filter((d) => codeOf(d) !== "insecure-link").length,
         otherLinkFindings,
       );
     } finally {
       await settings.update("rules", undefined, true);
       await waitFor(() =>
-        emailensDiagnostics(document.uri).some((d) => d.code === "insecure-link"),
+        emailensDiagnostics(document.uri).some((d) => codeOf(d) === "insecure-link"),
       );
     }
   });
@@ -351,7 +364,7 @@ suite("the extension in a real editor", () => {
         !emailensDiagnostics(document.uri).some((d) => d.source?.includes("template-vars")),
       );
       // …and the rest of the checks keep running.
-      assert.ok(emailensDiagnostics(document.uri).some((d) => d.code === "insecure-link"));
+      assert.ok(emailensDiagnostics(document.uri).some((d) => codeOf(d) === "insecure-link"));
     } finally {
       await config.update("skip", undefined, vscode.ConfigurationTarget.Global);
     }
@@ -365,11 +378,91 @@ suite("the extension in a real editor", () => {
       await config.update("maxOccurrencesPerRule", 3, vscode.ConfigurationTarget.Global);
       const document = await openLinted("cap.html", many);
       await waitFor(
-        () => emailensDiagnostics(document.uri).filter((d) => d.code === "border-radius").length === 3,
+        () => emailensDiagnostics(document.uri).filter((d) => codeOf(d) === "border-radius").length === 3,
       );
     } finally {
       await config.update("maxOccurrencesPerRule", undefined, vscode.ConfigurationTarget.Global);
     }
+  });
+
+  test("a rule with a caniemail page links to it from the Problems panel", async () => {
+    // The dead-string problem: `border-radius` said nothing about where to
+    // read why Outlook drops it. VS Code renders the object form of `code` as
+    // a link, which is where every other linter sends people.
+    const document = await openLinted("caniemail-link.html", EMAIL);
+    const radius = emailensDiagnostics(document.uri).find((d) => codeOf(d) === "border-radius");
+    assert.ok(radius);
+    assert.equal(typeof radius!.code, "object");
+    const code = radius!.code as { value: string; target: vscode.Uri };
+    assert.equal(code.value, "border-radius");
+    assert.equal(code.target.toString(), "https://www.caniemail.com/features/css-border-radius/");
+  });
+
+  test("a rule of ours, with no caniemail page, stays a plain string", async () => {
+    // `insecure-link` is our rule, not a caniemail feature. A link to a 404 is
+    // worse than no link, so it gets none — and the code stays the string that
+    // a task matcher or a `--json` consumer would expect.
+    const document = await openLinted("caniemail-unlinked.html", EMAIL);
+    const link = emailensDiagnostics(document.uri).find((d) => codeOf(d) === "insecure-link");
+    assert.ok(link);
+    assert.equal(typeof link!.code, "string");
+  });
+
+  test("a linked finding still gets its actions", async () => {
+    // The failure mode of changing the shape of `code`: everything that
+    // dispatches on the rule name silently stops matching, and the lightbulb
+    // quietly empties. Nothing catches that except asking for the actions on a
+    // finding whose code is now an object.
+    //
+    // No rule is both a caniemail feature and mechanically repairable — the
+    // repairs are all for our own rule ids — so this checks the two actions a
+    // linked finding does get: the engine's snippet, dispatched by rule name,
+    // and the ignore comment, which writes the rule name into the file.
+    const document = await openLinted("caniemail-actions.html", EMAIL);
+    const found = emailensDiagnostics(document.uri).find((d) => codeOf(d) === "border-radius");
+    assert.ok(found);
+    assert.equal(typeof found!.code, "object", "this finding is supposed to be a linked one");
+
+    const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+      "vscode.executeCodeActionProvider",
+      document.uri,
+      found!.range,
+    );
+    assert.ok(
+      actions?.some((a) => a.title === "Ignore border-radius on this line"),
+      "the ignore action was lost when the code became an object",
+    );
+    // Not the engine's snippet: a finding merged across clients carries
+    // "2 clients" as its source rather than a client id, so the snippet lookup
+    // never matches. That predates this change and is tracked separately
+    // (emailens/vscode#16); asserting it here would be asserting the bug.
+  });
+
+  test("a stylesheet finding says which email pulled it in", async () => {
+    // Open `styles.css` on its own and the Problems panel was a list of email
+    // problems with no email in sight. This is what relatedInformation is for.
+    const css = join(folder, "related.css");
+    writeFileSync(css, ".card { border-radius: 8px; }\n");
+    const document = await openLinted(
+      "related.html",
+      `<html lang="en"><head><meta charset="utf-8"><title>t</title><link rel="stylesheet" href="related.css"></head><body>\n<div class="card">x</div>\n</body></html>`,
+    );
+    const cssUri = vscode.Uri.file(css);
+    await waitFor(() => emailensDiagnostics(cssUri).length > 0);
+
+    const found = emailensDiagnostics(cssUri).find((d) => codeOf(d) === "border-radius");
+    assert.ok(found, "no finding in the stylesheet");
+    assert.ok(found!.relatedInformation?.length, "the stylesheet finding names no email");
+    assert.match(found!.relatedInformation![0].message, /related\.html/);
+    assert.equal(
+      found!.relatedInformation![0].location.uri.toString(),
+      document.uri.toString(),
+    );
+
+    // And a finding in the email itself does not carry one — there is nowhere
+    // else to point, and an empty breadcrumb is noise.
+    const inEmail = emailensDiagnostics(document.uri);
+    for (const d of inEmail) assert.ok(!d.relatedInformation?.length);
   });
 
   suite("fixing everything at once", () => {
@@ -393,7 +486,7 @@ suite("the extension in a real editor", () => {
     test("one action repairs every mechanical finding in the file", async () => {
       const document = await openLinted("fixall.html", MESSY);
       const before = emailensDiagnostics(document.uri).filter(
-        (d) => d.code === "insecure-link",
+        (d) => codeOf(d) === "insecure-link",
       ).length;
       assert.ok(before >= 3, `expected several insecure links, got ${before}`);
 
@@ -481,7 +574,7 @@ suite("the extension in a real editor", () => {
       // no longer point at the tags they described. Waiting for the re-lint is
       // what `editor.codeActionsOnSave` gets for free by running on save.
       await waitFor(() =>
-        emailensDiagnostics(document.uri).every((d) => d.code !== "img-missing-alt"),
+        emailensDiagnostics(document.uri).every((d) => codeOf(d) !== "img-missing-alt"),
       );
       assert.equal(await fixAll(), true, "nothing left to fix after one pass");
 
@@ -549,14 +642,14 @@ suite("the extension in a real editor", () => {
 
     /** Wait for the diagnostics to settle after an edit that removes some. */
     async function relintedTo(document: vscode.TextDocument, gone: string): Promise<void> {
-      await waitFor(() => !emailensDiagnostics(document.uri).some((d) => d.code === gone));
+      await waitFor(() => !emailensDiagnostics(document.uri).some((d) => codeOf(d) === gone));
     }
 
     test("a disable-next-line comment removes exactly that finding", async () => {
       const document = await openLinted("silence.html", EMAIL);
       const before = emailensDiagnostics(document.uri);
-      assert.ok(before.some((d) => d.code === "insecure-link"));
-      const others = before.filter((d) => d.code !== "insecure-link").length;
+      assert.ok(before.some((d) => codeOf(d) === "insecure-link"));
+      const others = before.filter((d) => codeOf(d) !== "insecure-link").length;
       assert.ok(others > 0, "nothing else to check survives");
 
       const edit = new vscode.WorkspaceEdit();
@@ -569,15 +662,15 @@ suite("the extension in a real editor", () => {
       await relintedTo(document, "insecure-link");
 
       const after = emailensDiagnostics(document.uri);
-      assert.equal(after.filter((d) => d.code === "insecure-link").length, 0);
+      assert.equal(after.filter((d) => codeOf(d) === "insecure-link").length, 0);
       // And only that one: a directive that quietly took the rest with it
       // would be worse than none.
-      assert.equal(after.filter((d) => d.code !== "insecure-link").length, others);
+      assert.equal(after.filter((d) => codeOf(d) !== "insecure-link").length, others);
     });
 
     test("a CSS comment works inside a style block, where an HTML one would not", async () => {
       const document = await openLinted("silence-css.html", EMAIL);
-      assert.ok(emailensDiagnostics(document.uri).some((d) => d.code === "border-radius"));
+      assert.ok(emailensDiagnostics(document.uri).some((d) => codeOf(d) === "border-radius"));
 
       const edit = new vscode.WorkspaceEdit();
       edit.insert(
@@ -588,7 +681,7 @@ suite("the extension in a real editor", () => {
       assert.equal(await vscode.workspace.applyEdit(edit), true);
       await relintedTo(document, "border-radius");
       assert.equal(
-        emailensDiagnostics(document.uri).filter((d) => d.code === "border-radius").length,
+        emailensDiagnostics(document.uri).filter((d) => codeOf(d) === "border-radius").length,
         0,
       );
     });
@@ -598,7 +691,7 @@ suite("the extension in a real editor", () => {
       // and the finding it named is gone on the next lint. Anything less and
       // the button appears to work.
       const document = await openLinted("silence-fix.html", EMAIL);
-      const link = emailensDiagnostics(document.uri).find((d) => d.code === "insecure-link");
+      const link = emailensDiagnostics(document.uri).find((d) => codeOf(d) === "insecure-link");
       assert.ok(link);
 
       const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
@@ -613,7 +706,7 @@ suite("the extension in a real editor", () => {
       assert.equal(await vscode.workspace.applyEdit(ignore!.edit!), true);
       await relintedTo(document, "insecure-link");
       assert.equal(
-        emailensDiagnostics(document.uri).filter((d) => d.code === "insecure-link").length,
+        emailensDiagnostics(document.uri).filter((d) => codeOf(d) === "insecure-link").length,
         0,
       );
       assert.match(document.getText(), /<!-- emailens-disable-next-line insecure-link -->/);
@@ -621,7 +714,7 @@ suite("the extension in a real editor", () => {
 
     test("the Quick Fix inside a style block writes CSS, not HTML", async () => {
       const document = await openLinted("silence-fix-css.html", EMAIL);
-      const radius = emailensDiagnostics(document.uri).find((d) => d.code === "border-radius");
+      const radius = emailensDiagnostics(document.uri).find((d) => codeOf(d) === "border-radius");
       assert.ok(radius);
 
       const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
@@ -638,7 +731,7 @@ suite("the extension in a real editor", () => {
       // file it was inserted to repair.
       assert.match(document.getText(), /\/\* emailens-disable-next-line border-radius \*\//);
       assert.equal(
-        emailensDiagnostics(document.uri).filter((d) => d.code === "border-radius").length,
+        emailensDiagnostics(document.uri).filter((d) => codeOf(d) === "border-radius").length,
         0,
       );
     });
@@ -650,7 +743,7 @@ suite("the extension in a real editor", () => {
       const document = await openLinted("silence-doc.html", EMAIL);
       const doc = emailensDiagnostics(document.uri).find((d) => d.range.isEmpty);
       assert.ok(doc, "no positionless finding in the fixture");
-      const rule = String(doc!.code);
+      const rule = codeOf(doc!);
 
       const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
         "vscode.executeCodeActionProvider",
@@ -662,7 +755,7 @@ suite("the extension in a real editor", () => {
 
       assert.equal(await vscode.workspace.applyEdit(ignore!.edit!), true);
       await relintedTo(document, rule);
-      assert.equal(emailensDiagnostics(document.uri).filter((d) => String(d.code) === rule).length, 0);
+      assert.equal(emailensDiagnostics(document.uri).filter((d) => codeOf(d) === rule).length, 0);
     });
 
     test("removing the comment brings the finding back", async () => {
@@ -682,7 +775,7 @@ suite("the extension in a real editor", () => {
       undo.delete(document.uri, new vscode.Range(8, 0, 9, 0));
       assert.equal(await vscode.workspace.applyEdit(undo), true);
       await waitFor(() =>
-        emailensDiagnostics(document.uri).some((d) => d.code === "insecure-link"),
+        emailensDiagnostics(document.uri).some((d) => codeOf(d) === "insecure-link"),
       );
     });
   });
@@ -758,8 +851,8 @@ suite("MJML templates in a real editor", () => {
     const found = emailensDiagnostics(document.uri);
     assert.ok(found.length > 0, "no diagnostics for the MJML template");
     assert.ok(
-      found.some((d) => String(d.code) === "font-size"),
-      `expected a font-size finding, got: ${found.map((d) => d.code).join(", ")}`,
+      found.some((d) => codeOf(d) === "font-size"),
+      `expected a font-size finding, got: ${found.map((d) => codeOf(d)).join(", ")}`,
     );
   });
 
@@ -835,7 +928,7 @@ suite("MJML templates in a real editor", () => {
       "fixable.mjml",
       `<mjml><mj-body><mj-section><mj-column>\n  <mj-text><p style="word-break: break-word">Hi</p></mj-text>\n</mj-column></mj-section></mj-body></mjml>`,
     );
-    const found = emailensDiagnostics(document.uri).find((d) => d.code === "word-break");
+    const found = emailensDiagnostics(document.uri).find((d) => codeOf(d) === "word-break");
     assert.ok(found, "no word-break finding to offer a fix for");
 
     const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
