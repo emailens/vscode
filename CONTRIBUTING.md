@@ -20,16 +20,9 @@ bun run typecheck            # tsc --noEmit
 `.vscode-test/`) and needs a display — on a headless machine, prefix it with
 `xvfb-run -a`.
 
-**bun, not npm**, matching the other Emailens repos. There is no `bun.lock`
-committed yet: `@emailens/engine` 0.10.2 is unpublished, so a clean resolve is
-impossible until it lands. Everything else resolves — verified — and the
-lockfile gets generated with the first install after the engine ships.
+**bun, not npm**, matching the other Emailens repos.
 
 Press <kbd>F5</kbd> to launch an Extension Development Host with the extension loaded.
-
-> Until `@emailens/engine` 0.10.2 is published, link a local checkout: `bun
-> link` in the engine, then `bun link @emailens/engine` here. The extension
-> needs source positions and `caveatApplies`, which 0.10.1 does not have.
 
 ## Architecture Overview
 

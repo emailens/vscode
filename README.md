@@ -175,10 +175,6 @@ those onto diagnostics, code actions and a webview. The fix tests apply each
 repair to real text and re-audit to prove the finding is gone; the preview tests
 assert the sandbox, the CSP and the escaping.
 
-> **Note:** this requires `@emailens/engine` 0.10.2, which is not on npm yet, so
-> `bun install` cannot resolve it. Until it is published, link a local checkout:
-> `bun link` in the engine, then `bun link @emailens/engine` here.
-
 ## Related
 
 - [`@emailens/engine`](https://github.com/emailens/engine) — the analysis engine

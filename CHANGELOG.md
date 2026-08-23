@@ -2,7 +2,7 @@
 
 ## 0.1.0 — unreleased
 
-First release. Requires `@emailens/engine` 0.10.2.
+First release. Requires `@emailens/engine` 0.10.2, and MJML support additionally requires `mjml` in your own workspace.
 
 ### Added
 
