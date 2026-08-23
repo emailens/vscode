@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: typecheck, test, package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # --frozen-lockfile so CI installs what a contributor's checkout does.
+      # The other half of that question — what a *new* installer resolves once
+      # the engine publishes — is latest-engine.yml's job.
+      - run: bun install --frozen-lockfile
+
+      - run: bun run typecheck
+
+      - name: Unit tests (no editor)
+        run: bun test src/__tests__
+
+      # The downloaded VS Code is ~350MB and does not change between runs.
+      - name: Cache the VS Code the integration suite downloads
+        uses: actions/cache@v4
+        with:
+          path: .vscode-test
+          key: vscode-test-${{ runner.os }}-${{ hashFiles('.vscode-test.mjs') }}
+
+      - run: bun run build
+
+      # Not optional. The unit tests import the sources directly and never see
+      # the bundle; the first time this ran it failed everything because the
+      # bundle threw on load, and nothing else in the project could have caught
+      # it. `xvfb-run` because a real VS Code needs a display.
+      #
+      # It has to come after the build: VS Code loads `out/extension.js`, and
+      # on a clean checkout that file does not exist yet. The first run of this
+      # workflow failed all 26 tests for exactly that reason, every one of them
+      # timing out waiting for an extension that had never activated. The
+      # script now builds first as well, so the order here is belt and braces.
+      - name: Integration tests (a real VS Code)
+        run: xvfb-run -a bun run test:integration
+
+      # `vsce package` is the only thing that enforces the Marketplace's rules
+      # — no SVGs in the README, everything unshipped excluded — and it is
+      # cheaper to fail here than at publish time.
+      - name: Package the extension
+        run: bun run package
+
+      - name: Check the VSIX did not balloon
+        run: |
+          size=$(stat -c%s emailens-*.vsix)
+          echo "VSIX: $((size / 1024)) KB"
+          unzip -l emailens-*.vsix
+          # ~766KB today. `.vscode-test/` alone is 1.4GB, so a .vscodeignore
+          # entry that stops matching turns a publishable package into an
+          # impossible one, and it does so silently.
+          test "$size" -lt 3000000
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: "*.vsix"
+          if-no-files-found: error
