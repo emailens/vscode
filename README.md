@@ -6,15 +6,17 @@
 
 Every other email preview shows you Chrome. This one shows you Outlook.
 
+![The preview panel showing a receipt email rendered through Outlook Classic](docs/preview.png)
+
 `emailens` lints HTML emails as you write them: 250+ CSS properties across 21
 email clients, plus spam, accessibility, link, image, overflow and template
 checks — offline, no account, no network.
 
 ## Status
 
-**M1 — preview and fixes.** Linting as you type, a live per-client preview,
-Quick Fixes for the mechanical problems, worst-client score in the status bar.
-Hosted screenshots, share links and AI fixes are next; see
+**M1 complete.** Linting as you type, a live per-client preview, Quick Fixes,
+support hovers, project config, and emails split across files. Hosted
+screenshots, share links and AI fixes are next; see
 [docs/SCOPE.md](docs/SCOPE.md) for the plan.
 
 ## Preview
@@ -28,6 +30,28 @@ Remote images are **off by default**: an email's images are also its tracking
 pixels, and previewing a campaign shouldn't tell the sender you opened it. The
 email renders in a sandbox with no scripts and no same-origin access, under a
 content security policy that blocks every other network request.
+
+## Emails split across files
+
+Real projects rarely keep an email in one document, so neither does the linter.
+
+**CSS in its own file.** A local `<link rel="stylesheet">` is read and folded in
+before analysis, so the rules in it are actually checked — and a finding in the
+stylesheet is reported *in the stylesheet*, on its own line, not against the
+`<link>` tag. Editing the CSS re-lints every email that uses it. The link itself
+is still flagged: email clients drop external stylesheets, so a build step has
+to inline it before sending. Turn the whole thing off with
+`emailens.resolveStylesheetLinks`.
+
+**Partials.** A file with no `<html>` or `<body>` is treated as a fragment, and
+the checks that describe a whole email — missing lang, missing charset, no
+subject line, no unsubscribe link, Gmail's clipping limit — are suppressed for
+it. What the fragment can get wrong on its own, it is still told about.
+
+What is *not* covered: template includes (`{{> header }}`, `{% include %}`,
+`<mj-include>`) are not resolved — the extension does not run your template
+engine. Lint the built output for a whole-email verdict, in the editor or with
+[`@emailens/cli`](https://github.com/emailens/cli) in CI.
 
 ## Quick Fixes
 
@@ -68,6 +92,17 @@ engine records every occurrence, and each gets its own squiggle.
 | `emailens.maxOccurrencesPerRule` | `20` | So one mistake can't fill the Problems panel |
 | `emailens.preview.defaultClient` | `gmail-web` | Client the preview opens on |
 | `emailens.preview.loadRemoteImages` | `false` | Loading an email's images fires its tracking pixels |
+| `emailens.resolveStylesheetLinks` | `true` | Analyse linked local CSS, and report findings in it |
+
+A project can set `clients`, `skip` and `include` in a `.emailensrc` or under an
+`emailens` key in `package.json`. Those win over personal editor settings, so a
+team's choices live in the repo next to the CI that enforces them.
+
+## Hovers
+
+Hover a CSS property and see where it lands: how many of the 21 clients support
+it, which drop it, which are partial. The lookup you would otherwise make on
+caniemail, in the file you are already in.
 
 ## Commands
 
@@ -86,9 +121,10 @@ npm test           # bun test — the report layer, against the real engine
 
 Press <kbd>F5</kbd> in VS Code to launch an Extension Development Host.
 
-`src/report.ts`, `src/fixes.ts` and `src/preview/content.ts` import no `vscode`
-API: they turn an engine report into plain findings, edits and markup, so they
-can be tested against real emails without an editor. `src/extension.ts` maps
+`src/report.ts`, `src/fixes.ts`, `src/hover.ts`, `src/sharded.ts` and
+`src/preview/content.ts` import no `vscode` API: they turn an engine report into
+plain findings, edits, markup and file mappings, so they can be tested against
+real emails without an editor. `src/extension.ts` maps
 those onto diagnostics, code actions and a webview. The fix tests apply each
 repair to real text and re-audit to prove the finding is gone; the preview tests
 assert the sandbox, the CSP and the escaping.

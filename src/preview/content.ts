@@ -130,7 +130,11 @@ export function previewHtml(nonce: string, data: PreviewData): string {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${escapeAttribute(csp)}">
 <style>
-  body { margin: 0; font-family: var(--vscode-font-family); color: var(--vscode-foreground);
+  body { margin: 0; font-family: var(--vscode-font-family);
+         /* The editor's own size — without this the webview falls back to the
+            browser default and the chrome renders a third too large. */
+         font-size: var(--vscode-font-size, 13px);
+         color: var(--vscode-foreground);
          background: var(--vscode-editor-background); display: flex; flex-direction: column; height: 100vh; }
   .bar { display: flex; gap: .5rem; align-items: center; padding: .5rem; flex-wrap: wrap;
          border-bottom: 1px solid var(--vscode-panel-border); }

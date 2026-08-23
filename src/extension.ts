@@ -4,6 +4,23 @@ import type { AuditOptions, AuditReport } from "@emailens/engine";
 import { toFindings, worstClient, type Finding } from "./report";
 import * as preview from "./preview/panel";
 import { repairFor, snippetFor, type Edit } from "./fixes";
+import { propertyAt, supportMarkdown } from "./hover";
+import {
+  findStylesheetLinks,
+  inlineStylesheets,
+  isDocumentLevelRule,
+  isFragment,
+  originOf,
+  FRAGMENT_SKIP,
+  type Segment,
+} from "./sharded";
+import {
+  mergeConfig,
+  overriddenFields,
+  parseProjectConfig,
+  type EditorConfig,
+  type ProjectConfig,
+} from "./workspace-config";
 
 /** How long the document must sit still before we re-lint it. */
 const DEBOUNCE_MS = 300;
@@ -17,6 +34,8 @@ const reports = new Map<string, AuditReport>();
 /** Content hash per document, so an edit that changes nothing costs nothing. */
 const hashes = new Map<string, string>();
 const timers = new Map<string, NodeJS.Timeout>();
+/** Which files each document has published diagnostics onto (its stylesheets). */
+const published = new Map<string, string[]>();
 
 export function activate(context: vscode.ExtensionContext) {
   diagnostics = vscode.languages.createDiagnosticCollection("emailens");
@@ -30,7 +49,7 @@ export function activate(context: vscode.ExtensionContext) {
     output,
     vscode.commands.registerCommand("emailens.lintDocument", () => {
       const editor = vscode.window.activeTextEditor;
-      if (editor) lint(editor.document);
+      if (editor) void lint(editor.document);
     }),
     vscode.commands.registerCommand("emailens.showReport", showReport),
     vscode.commands.registerCommand("emailens.preview", () => {
@@ -41,8 +60,8 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (config().get<string>("run") !== "onSave") schedule(e.document);
     }),
-    vscode.workspace.onDidSaveTextDocument(lint),
-    vscode.workspace.onDidOpenTextDocument(lint),
+    vscode.workspace.onDidSaveTextDocument((document) => void lint(document)),
+    vscode.workspace.onDidOpenTextDocument((document) => void lint(document)),
     vscode.workspace.onDidCloseTextDocument(forget),
     vscode.window.onDidChangeActiveTextEditor((editor) => {
       updateStatus();
@@ -67,7 +86,35 @@ export function activate(context: vscode.ExtensionContext) {
     }),
   );
 
-  relintOpenDocuments();
+  // An email's CSS is part of the email: editing the stylesheet has to re-lint
+  // the documents that link to it, not just the file itself.
+  const styles = vscode.workspace.createFileSystemWatcher("**/*.css");
+  const relintLinkers = () => {
+    hashes.clear();
+    for (const document of vscode.workspace.textDocuments) void lint(document);
+  };
+  context.subscriptions.push(
+    styles,
+    styles.onDidChange(relintLinkers),
+    styles.onDidCreate(relintLinkers),
+    styles.onDidDelete(relintLinkers),
+  );
+
+  const watcher = vscode.workspace.createFileSystemWatcher("**/{.emailensrc,package.json}");
+  const reload = async () => {
+    await loadProjectConfigs();
+    relintOpenDocuments();
+  };
+  context.subscriptions.push(
+    watcher,
+    watcher.onDidChange(reload),
+    watcher.onDidCreate(reload),
+    watcher.onDidDelete(reload),
+    vscode.workspace.onDidChangeWorkspaceFolders(reload),
+    vscode.languages.registerHoverProvider({ language: "html" }, new SupportHover()),
+  );
+
+  void reload();
 }
 
 export function deactivate() {
@@ -79,13 +126,69 @@ function config() {
   return vscode.workspace.getConfiguration("emailens");
 }
 
+/** Project config per workspace folder, reloaded when the file changes. */
+const projectConfigs = new Map<string, ProjectConfig | undefined>();
+
+/**
+ * Settings for a document, with the project file having the last word on the
+ * fields it sets — see `workspace-config.ts` for why.
+ */
+function settingsFor(document: vscode.TextDocument): EditorConfig {
+  const settings: EditorConfig = {
+    clients: config().get<string[]>("clients", []),
+    skip: config().get<string[]>("skip", []),
+    include: config().get<string[]>("include", []),
+  };
+  const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+  return mergeConfig(settings, folder ? projectConfigs.get(folder.uri.toString()) : undefined);
+}
+
+async function loadProjectConfigs() {
+  projectConfigs.clear();
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    projectConfigs.set(folder.uri.toString(), await readProjectConfig(folder));
+  }
+}
+
+async function readProjectConfig(
+  folder: vscode.WorkspaceFolder,
+): Promise<ProjectConfig | undefined> {
+  const candidates: Array<[string, "emailensrc" | "package.json"]> = [
+    [".emailensrc", "emailensrc"],
+    ["package.json", "package.json"],
+  ];
+
+  for (const [name, kind] of candidates) {
+    const uri = vscode.Uri.joinPath(folder.uri, name);
+    let text: string;
+    try {
+      text = new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+    } catch {
+      continue;
+    }
+    const parsed = parseProjectConfig(text, kind);
+    if (parsed) {
+      output.appendLine(
+        `${name}: using project config for ${overriddenFields(parsed).join(", ")}`,
+      );
+      return parsed;
+    }
+    // A .emailensrc that exists but doesn't parse is worth saying out loud —
+    // silently linting with different settings is how a team drifts from CI.
+    if (kind === "emailensrc") {
+      output.appendLine(`${name}: could not be read as JSON — using editor settings instead`);
+    }
+  }
+  return undefined;
+}
+
 /** Is this a document we lint? HTML, matching one of the configured globs. */
 function shouldLint(document: vscode.TextDocument): boolean {
   if (!config().get<boolean>("enable", true)) return false;
   if (document.languageId !== "html") return false;
   if (document.uri.scheme !== "file" && document.uri.scheme !== "untitled") return false;
 
-  const patterns = config().get<string[]>("include", []);
+  const patterns = settingsFor(document).include;
   if (patterns.length === 0) return true;
 
   // VS Code's own glob engine, rather than a hand-rolled matcher or a
@@ -103,12 +206,12 @@ function schedule(document: vscode.TextDocument) {
     key,
     setTimeout(() => {
       timers.delete(key);
-      lint(document);
+      void lint(document);
     }, DEBOUNCE_MS),
   );
 }
 
-function lint(document: vscode.TextDocument) {
+async function lint(document: vscode.TextDocument) {
   if (!shouldLint(document)) return;
 
   const key = document.uri.toString();
@@ -128,11 +231,21 @@ function lint(document: vscode.TextDocument) {
     return;
   }
 
+  // An email is often assembled from several files: the CSS behind a <link>
+  // that a build step inlines, the markup split into partials. Both change what
+  // it means to lint this one file.
+  const merged = config().get<boolean>("resolveStylesheetLinks", true)
+    ? await withStylesheets(document, text)
+    : { html: text, segments: [{ start: 0, end: text.length, sourceStart: 0 }] as Segment[] };
+  const fragment = isFragment(text);
+  const skip = [...(settingsFor(document).skip ?? [])];
+  if (fragment) skip.push(...FRAGMENT_SKIP);
+
   let report: AuditReport;
   try {
-    report = auditEmail(text, {
+    report = auditEmail(merged.html, {
       positions: true,
-      skip: config().get<AuditOptions["skip"]>("skip", []),
+      skip: skip as AuditOptions["skip"],
     });
   } catch (err) {
     output.appendLine(`[${new Date().toISOString()}] ${document.uri.fsPath}: ${String(err)}`);
@@ -140,13 +253,17 @@ function lint(document: vscode.TextDocument) {
   }
 
   reports.set(key, report);
-  diagnostics.set(document.uri, toDiagnostics(document, report));
+  await publish(document, report, merged.segments, fragment);
   updateStatus();
   if (preview.previewing() === document) preview.render();
 }
 
 function forget(document: vscode.TextDocument) {
   const key = document.uri.toString();
+  for (const other of published.get(key) ?? []) {
+    if (other !== key) diagnostics.delete(vscode.Uri.parse(other));
+  }
+  published.delete(key);
   clearTimeout(timers.get(key));
   timers.delete(key);
   hashes.delete(key);
@@ -156,37 +273,106 @@ function forget(document: vscode.TextDocument) {
 
 function relintOpenDocuments() {
   hashes.clear();
-  for (const document of vscode.workspace.textDocuments) lint(document);
-}
-
-function toDiagnostics(document: vscode.TextDocument, report: AuditReport): vscode.Diagnostic[] {
-  const findings = toFindings(report, {
-    clients: config().get<string[]>("clients", []),
-    maxOccurrencesPerRule: config().get<number>("maxOccurrencesPerRule", 20),
-  });
-
-  return findings.map((finding) => {
-    const diagnostic = new vscode.Diagnostic(
-      rangeOf(document, finding),
-      finding.message,
-      severityOf(finding.severity),
-    );
-    diagnostic.source = `emailens(${finding.source})`;
-    diagnostic.code = finding.code;
-    return diagnostic;
-  });
+  for (const document of vscode.workspace.textDocuments) void lint(document);
 }
 
 /**
- * Where to underline. A finding with no position is about the document as a
- * whole, so it lands on the first line rather than being dropped — the Problems
- * panel is where a user looks for "is anything wrong with this email".
+ * Read the local stylesheets this document links to, and fold them in.
+ *
+ * Analysing the email with its CSS is the only way to see the CSS at all: a
+ * `<link>` is opaque, so a rule that breaks Outlook goes unreported until the
+ * build inlines it, by which point nobody is looking.
  */
-function rangeOf(document: vscode.TextDocument, finding: Finding): vscode.Range {
-  if (!finding.loc) return new vscode.Range(0, 0, 0, 0);
-  const start = document.positionAt(finding.loc.offset);
-  const end = document.positionAt(finding.loc.offset + finding.loc.length);
-  return new vscode.Range(start, end);
+async function withStylesheets(document: vscode.TextDocument, text: string) {
+  const links = findStylesheetLinks(text);
+  if (links.length === 0) {
+    return { html: text, segments: [{ start: 0, end: text.length, sourceStart: 0 }] as Segment[] };
+  }
+
+  const contents = new Map<string, string>();
+  for (const link of links) {
+    const uri = vscode.Uri.joinPath(document.uri, "..", link.href);
+    try {
+      contents.set(link.href, new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)));
+    } catch {
+      // Missing or unreadable: leave the link alone rather than guess.
+    }
+  }
+  return inlineStylesheets(text, contents);
+}
+
+/**
+ * Publish diagnostics, each on the file that actually contains the problem.
+ *
+ * A rule written in `styles.css` is reported in `styles.css`, on its own line —
+ * pointing at the `<link>` instead would be technically true and useless.
+ */
+async function publish(
+  document: vscode.TextDocument,
+  report: AuditReport,
+  segments: Segment[],
+  fragment: boolean,
+) {
+  const findings = toFindings(report, {
+    clients: settingsFor(document).clients,
+    maxOccurrencesPerRule: config().get<number>("maxOccurrencesPerRule", 20),
+  });
+
+  const byFile = new Map<string, vscode.Diagnostic[]>();
+  const uris = new Map<string, vscode.Uri>();
+  const own = document.uri.toString();
+  byFile.set(own, []);
+  uris.set(own, document.uri);
+
+  for (const finding of findings) {
+    // A partial cannot answer for the whole email, so the checks that describe
+    // one are dropped rather than reported against a file that isn't it.
+    if (fragment && isDocumentLevelRule(finding.code)) continue;
+
+    let target = document;
+    let range: vscode.Range;
+
+    if (!finding.loc) {
+      range = new vscode.Range(0, 0, 0, 0);
+    } else {
+      const origin = originOf(segments, finding.loc.offset);
+      // No origin means the finding landed on markup we synthesised while
+      // inlining; there is no honest place to show it.
+      if (!origin) continue;
+
+      if (origin.href) {
+        const uri = vscode.Uri.joinPath(document.uri, "..", origin.href);
+        try {
+          target = await vscode.workspace.openTextDocument(uri);
+        } catch {
+          continue;
+        }
+      }
+      const start = target.positionAt(origin.offset);
+      const end = target.positionAt(origin.offset + finding.loc.length);
+      range = new vscode.Range(start, end);
+    }
+
+    const diagnostic = new vscode.Diagnostic(range, finding.message, severityOf(finding.severity));
+    diagnostic.source = `emailens(${finding.source})`;
+    diagnostic.code = finding.code;
+
+    const key = target.uri.toString();
+    if (!byFile.has(key)) {
+      byFile.set(key, []);
+      uris.set(key, target.uri);
+    }
+    byFile.get(key)!.push(diagnostic);
+  }
+
+  for (const [key, list] of byFile) diagnostics.set(uris.get(key)!, list);
+  // Remember which files this document put diagnostics on, so they can be
+  // cleared when it stops producing them.
+  const previous = published.get(own) ?? [];
+  for (const key of previous) {
+    if (!byFile.has(key) && key !== own) diagnostics.delete(vscode.Uri.parse(key));
+  }
+  published.set(own, [...byFile.keys()]);
 }
 
 function severityOf(severity: Finding["severity"]): vscode.DiagnosticSeverity {
@@ -327,4 +513,21 @@ function editAction(
   const end = document.positionAt(repair.offset + repair.length);
   action.edit.replace(document.uri, new vscode.Range(start, end), repair.newText);
   return action;
+}
+
+/**
+ * What happens to the property under the cursor, in every client.
+ *
+ * The diagnostic says a property is broken; this answers the question that
+ * follows — broken where — without a trip to caniemail.
+ */
+class SupportHover implements vscode.HoverProvider {
+  provideHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
+    if (!shouldLint(document)) return undefined;
+    const property = propertyAt(document.getText(), document.offsetAt(position));
+    if (!property) return undefined;
+    const markdown = supportMarkdown(property);
+    if (!markdown) return undefined;
+    return new vscode.Hover(new vscode.MarkdownString(markdown));
+  }
 }

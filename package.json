@@ -120,6 +120,11 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "Load images hosted elsewhere in the preview. **Off by default**: an email's images include its tracking pixels, so previewing one would tell the sender you opened it."
+        },
+        "emailens.resolveStylesheetLinks": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Read local `<link rel=\"stylesheet\">` files and analyse the email with that CSS folded in, reporting findings in the stylesheet itself. The link is still reported separately \u2014 email clients drop external stylesheets, so a build step has to inline it before sending."
         }
       }
     },
@@ -149,5 +154,10 @@
     "@types/vscode": "^1.90.0",
     "esbuild": "^0.24.0",
     "typescript": "^5.9.3"
+  },
+  "icon": "docs/icon.png",
+  "galleryBanner": {
+    "color": "#1b1a17",
+    "theme": "dark"
   }
 }

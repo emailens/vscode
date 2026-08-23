@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Emailens">
+  <rect width="128" height="128" rx="26" fill="#1b1a17"/>
+  <!-- envelope -->
+  <rect x="20" y="34" width="88" height="60" rx="7" fill="none" stroke="#f2efe9" stroke-width="7"/>
+  <path d="M23 40 L64 70 L105 40" fill="none" stroke="#f2efe9" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- lens over the corner it always breaks in -->
+  <circle cx="88" cy="86" r="24" fill="#1b1a17"/>
+  <circle cx="88" cy="86" r="17" fill="none" stroke="#e4572e" stroke-width="7"/>
+  <line x1="100" y1="98" x2="112" y2="110" stroke="#e4572e" stroke-width="8" stroke-linecap="round"/>
+</svg>
