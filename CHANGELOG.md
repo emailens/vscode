@@ -42,7 +42,7 @@ First release. Requires `@emailens/engine` 0.10.4, and MJML support additionally
 
 - **`emailens.rules`: severity per rule.** Keyed by the code shown in the Problems panel — a CSS property (`border-radius`) or a rule id (`img-missing-alt`) — set to `error`, `warning`, `info` or `off`. `emailens.skip` takes out a whole category, which is too blunt for how people actually adopt a linter: a team that cannot fix every `info` today ends up switching accessibility off rather than demoting one rule ([#10](https://github.com/emailens/vscode/issues/10)).
 
-  It belongs in `.emailensrc` as much as in settings, and `@emailens/cli` 0.5.0 reads the same keys — a rule demoted in the editor that still fails the build is the worst of both. Like every other field, the project file replaces rather than merges: a severity policy read half from the repo and half from someone's editor is one nobody can reason about.
+  It belongs in `.emailensrc` as much as in settings, and `@emailens/cli` 0.4.3 reads the same keys — a rule demoted in the editor that still fails the build is the worst of both. Like every other field, the project file replaces rather than merges: a severity policy read half from the repo and half from someone's editor is one nobody can reason about.
 
   A severity that is not one of the four is named in the output channel and ignored, because a rule someone believes is off but is not is worse than no setting at all.
 
