@@ -178,12 +178,183 @@ suite("the extension in a real editor", () => {
     }
   });
 
-  test("the preview opens and renders the email", async () => {
+  test("the preview opens as a webview panel beside the editor", async () => {
     await openLinted("preview.html", EMAIL);
     await vscode.commands.executeCommand("emailens.preview");
-    // The command resolves once the panel exists; the assertion that matters is
-    // that it did not throw and the editor is still responsive.
-    const document = await vscode.workspace.openTextDocument({ language: "html", content: "<p>x</p>" });
-    assert.ok(document);
+    await waitFor(() => previewTab() !== undefined);
+
+    const tab = previewTab()!;
+    // The title names the client being rendered, which is the whole point of it.
+    assert.match(tab.label, /^Preview — /);
+    assert.ok(tab.input instanceof vscode.TabInputWebview, "the preview is not a webview");
+    assert.notEqual(tab.group.viewColumn, vscode.ViewColumn.One, "it opened over the editor");
+  });
+
+  test("the preview follows the email you switch to", async () => {
+    await openLinted("first.html", EMAIL);
+    await vscode.commands.executeCommand("emailens.preview");
+    await waitFor(() => previewTab() !== undefined);
+
+    const second = await openLinted("second.html", EMAIL.replace("Track your order", "Second"));
+    await vscode.window.showTextDocument(second, vscode.ViewColumn.One);
+    // It should still be showing something, rather than closing or erroring.
+    await waitFor(() => previewTab() !== undefined);
+    assert.ok(previewTab());
+  });
+
+  test("fixing everything empties the Problems panel for that file", async () => {
+    // The complement of reporting: diagnostics have to be withdrawn, not just
+    // added. Closing the editor would be the other way to test this, but VS
+    // Code keeps a TextDocument alive after its editors close and disposes it
+    // whenever it likes, so that timing is not something to assert on.
+    const document = await openLinted("cleanup.html", EMAIL);
+    assert.ok(emailensDiagnostics(document.uri).length > 0);
+
+    const clean = [
+      '<html lang="en">',
+      '<head><meta charset="utf-8"><title>Order shipped</title></head>',
+      "<body>",
+      '  <p style="color:#1a1a1a">Your order shipped on Tuesday and is on its way to you now.</p>',
+      '  <a href="https://example.com/track" style="color:#1a1a1a">Track your order</a>',
+      '  <a href="https://example.com/unsubscribe" style="color:#1a1a1a">Unsubscribe</a>',
+      "  <address>1 Main St, Springfield</address>",
+      "</body>",
+      "</html>",
+    ].join("\n");
+
+    const editor = await vscode.window.showTextDocument(document);
+    await editor.edit((builder) =>
+      builder.replace(new vscode.Range(0, 0, document.lineCount, 0), clean),
+    );
+
+    // Every error and warning goes. Info-level notes can remain: properties
+    // with partial support in some client are a fact about the email, not
+    // something to fix, and an email with none of them barely exists.
+    //
+    // Writing this fixture is instructive. An earlier version added a preheader
+    // as `<div style="display:none">`, which the spam scorer reports as hidden
+    // text — correctly: the real preheader idiom carries `max-height:0`,
+    // `overflow:hidden` and `mso-hide:all`, and the engine exempts that one.
+    await waitFor(
+      () =>
+        emailensDiagnostics(document.uri).every(
+          (d) => d.severity === vscode.DiagnosticSeverity.Information,
+        ),
+      20_000,
+    );
+
+    const remaining = emailensDiagnostics(document.uri);
+    for (const rule of ["insecure-link", "img-missing-alt", "unresolved-variable", "border-radius"]) {
+      assert.ok(!remaining.some((d) => d.code === rule), `${rule} survived the rewrite`);
+    }
+  });
+
+  test("removing a stylesheet link clears the diagnostics it put in the stylesheet", async () => {
+    // Diagnostics published onto another file have to be withdrawn when they
+    // stop applying, or a stale squiggle sits in the CSS with nothing to
+    // explain it.
+    writeFileSync(join(folder, "stale.css"), ".card {\n  border-radius: 8px;\n}\n");
+    const linked = [
+      '<html lang="en">',
+      '<head><meta charset="utf-8"><title>T</title>',
+      '  <link rel="stylesheet" href="stale.css">',
+      "</head>",
+      '<body><div class="card">hi</div></body>',
+      "</html>",
+    ].join("\n");
+
+    const document = await openLinted("stale.html", linked);
+    const cssUri = vscode.Uri.file(join(folder, "stale.css"));
+    await waitFor(() => emailensDiagnostics(cssUri).length > 0);
+
+    const editor = await vscode.window.showTextDocument(document);
+    const line = document.lineAt(2);
+    await editor.edit((builder) => builder.delete(line.rangeIncludingLineBreak));
+
+    await waitFor(() => emailensDiagnostics(cssUri).length === 0);
+  });
+
+  test("linting the same document repeatedly does not duplicate diagnostics", async () => {
+    const document = await openLinted("repeat.html", EMAIL);
+    const before = emailensDiagnostics(document.uri).length;
+
+    for (let i = 0; i < 3; i++) {
+      await vscode.commands.executeCommand("emailens.lintDocument");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    assert.equal(emailensDiagnostics(document.uri).length, before);
+  });
+
+  test("a setting change re-lints the open documents", async () => {
+    const document = await openLinted("settings.html", EMAIL);
+    const config = vscode.workspace.getConfiguration("emailens");
+    assert.ok(emailensDiagnostics(document.uri).some((d) => d.code === "border-radius"));
+
+    try {
+      // border-radius is fine in Gmail, so narrowing to it must remove the
+      // finding — and must do so without the file being touched.
+      await config.update("clients", ["gmail-web"], vscode.ConfigurationTarget.Global);
+      await waitFor(() => !emailensDiagnostics(document.uri).some((d) => d.code === "border-radius"));
+    } finally {
+      await config.update("clients", undefined, vscode.ConfigurationTarget.Global);
+    }
+    await waitFor(() => emailensDiagnostics(document.uri).some((d) => d.code === "border-radius"));
+  });
+
+  test("skipped checks disappear from the Problems panel", async () => {
+    const document = await openLinted("skip.html", EMAIL);
+    const config = vscode.workspace.getConfiguration("emailens");
+    assert.ok(emailensDiagnostics(document.uri).some((d) => d.source?.includes("template-vars")));
+
+    try {
+      await config.update("skip", ["templateVariables"], vscode.ConfigurationTarget.Global);
+      await waitFor(() =>
+        !emailensDiagnostics(document.uri).some((d) => d.source?.includes("template-vars")),
+      );
+      // …and the rest of the checks keep running.
+      assert.ok(emailensDiagnostics(document.uri).some((d) => d.code === "insecure-link"));
+    } finally {
+      await config.update("skip", undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
+  test("the occurrence cap limits how many elements one rule underlines", async () => {
+    const many = ["<body>", ...Array.from({ length: 12 }, () => '  <div style="border-radius:4px">x</div>'), "</body>"].join("\n");
+    const config = vscode.workspace.getConfiguration("emailens");
+
+    try {
+      await config.update("maxOccurrencesPerRule", 3, vscode.ConfigurationTarget.Global);
+      const document = await openLinted("cap.html", many);
+      await waitFor(
+        () => emailensDiagnostics(document.uri).filter((d) => d.code === "border-radius").length === 3,
+      );
+    } finally {
+      await config.update("maxOccurrencesPerRule", undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
+  test("a document too large to analyse is skipped, not crashed on", async () => {
+    // The engine refuses past 2MB; the extension has to notice rather than
+    // throw inside an event handler and stop linting everything else.
+    const huge = `<body><p>${"x".repeat(2 * 1024 * 1024 + 10)}</p></body>`;
+    const path = join(folder, "huge.html");
+    writeFileSync(path, huge);
+    const document = await vscode.workspace.openTextDocument(path);
+    await vscode.window.showTextDocument(document);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+
+    assert.equal(emailensDiagnostics(document.uri).length, 0);
+
+    // And a normal file opened afterwards still lints.
+    const normal = await openLinted("after-huge.html", EMAIL);
+    assert.ok(emailensDiagnostics(normal.uri).length > 0);
   });
 });
+
+/** The preview panel's tab, if it is open. */
+function previewTab(): vscode.Tab | undefined {
+  return vscode.window.tabGroups.all
+    .flatMap((group) => group.tabs)
+    .find((tab) => tab.label.startsWith("Preview"));
+}

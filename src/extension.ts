@@ -258,6 +258,14 @@ async function lint(document: vscode.TextDocument) {
   if (preview.previewing() === document) preview.render();
 }
 
+/**
+ * Drop everything we know about a document.
+ *
+ * Fires on `onDidCloseTextDocument`, which VS Code raises when the document is
+ * disposed — not when its last editor closes. A file can sit in the Problems
+ * panel for a while after you close its tab, and that is the editor's
+ * lifecycle rather than a leak here.
+ */
 function forget(document: vscode.TextDocument) {
   const key = document.uri.toString();
   for (const other of published.get(key) ?? []) {

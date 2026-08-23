@@ -107,7 +107,7 @@ structurally cannot: that the extension activates, that diagnostics reach the
 Problems panel on the right characters, that a lightbulb produces an edit that
 repairs the file, that a stylesheet's findings land in the stylesheet.
 
-It earned its place immediately. The first run failed all eleven tests because
+It earned its place immediately. The first run failed all of it because
 the bundle threw on load: `css-tree`'s ESM build calls
 `createRequire(import.meta.url)`, which is `undefined` once bundled to
 CommonJS, so the module died before `activate()` was called. Unit tests import

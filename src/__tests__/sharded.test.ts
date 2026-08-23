@@ -122,6 +122,25 @@ describe("stylesheets in their own file", () => {
     expect(shadow!.href).toBe("b.css");
   });
 
+  test("a stylesheet that could close the block early is left as a link", () => {
+    // CSS may contain this inside a string. Inlining it would end the <style>
+    // block, and everything after it would be parsed as markup — phantom
+    // findings on elements the email does not have, at positions that lie.
+    const hostile = '.a::after { content: "</style><img src=x>"; }';
+    const merged = inlineStylesheets(HTML, new Map([["styles.css", hostile]]));
+
+    expect(merged.html).toBe(HTML);
+    expect(merged.html).not.toContain("<img src=x>");
+    // And nothing in the merged document claims to come from the stylesheet.
+    expect(merged.segments.every((segment) => segment.href === undefined)).toBe(true);
+  });
+
+  test("a stylesheet that merely mentions style elsewhere is still inlined", () => {
+    const fine = '.style-guide { border-radius: 8px; } /* not </styl e> */';
+    const merged = inlineStylesheets(HTML, new Map([["styles.css", fine]]));
+    expect(merged.html).toContain("border-radius: 8px");
+  });
+
   test("a stylesheet that can't be read leaves the document untouched", () => {
     const merged = inlineStylesheets(HTML, new Map());
     expect(merged.html).toBe(HTML);
@@ -144,6 +163,58 @@ describe("stylesheets in their own file", () => {
       expect(origin.offset).toBeGreaterThanOrEqual(0);
       expect(origin.offset).toBeLessThan(source.length);
       // The character at the mapped position is the character we started from.
+      expect(source[origin.offset]).toBe(merged.html[offset]);
+    }
+  });
+});
+
+describe("positions survive Windows line endings", () => {
+  // The engine resolves positions against the original source, and the editor
+  // counts \r\n as two characters. A mapping that assumed otherwise would put
+  // every squiggle in a CRLF file one line further off with each line.
+  const CRLF_HTML = [
+    '<html lang="en">',
+    "<head>",
+    '  <meta charset="utf-8"><title>T</title>',
+    '  <link rel="stylesheet" href="styles.css">',
+    "</head>",
+    '<body><div style="box-shadow:0 0 2px #000">hi</div></body>',
+    "</html>",
+  ].join("\r\n");
+  const CRLF_CSS = ".card {\r\n  border-radius: 8px;\r\n}\r\n";
+
+  test("a finding in a CRLF stylesheet maps to the right characters", () => {
+    const merged = inlineStylesheets(CRLF_HTML, new Map([["styles.css", CRLF_CSS]]));
+    const warning = auditEmail(merged.html, { positions: true }).compatibility.warnings.find(
+      (w) => w.property === "border-radius",
+    )!;
+    const origin = originOf(merged.segments, warning.loc!.offset)!;
+
+    expect(origin.href).toBe("styles.css");
+    expect(CRLF_CSS.slice(origin.offset, origin.offset + warning.loc!.length)).toBe(
+      "border-radius: 8px",
+    );
+  });
+
+  test("a finding in the CRLF email maps back past the inlined block", () => {
+    const merged = inlineStylesheets(CRLF_HTML, new Map([["styles.css", CRLF_CSS]]));
+    const warning = auditEmail(merged.html, { positions: true }).compatibility.warnings.find(
+      (w) => w.property === "box-shadow" && w.selector,
+    )!;
+    const origin = originOf(merged.segments, warning.loc!.offset)!;
+
+    expect(origin.href).toBeUndefined();
+    expect(CRLF_HTML.slice(origin.offset, origin.offset + warning.loc!.length)).toBe(
+      'style="box-shadow:0 0 2px #000"',
+    );
+  });
+
+  test("every offset still maps to the character it started from", () => {
+    const merged = inlineStylesheets(CRLF_HTML, new Map([["styles.css", CRLF_CSS]]));
+    for (let offset = 0; offset < merged.html.length; offset++) {
+      const origin = originOf(merged.segments, offset);
+      if (!origin) continue;
+      const source = origin.href ? CRLF_CSS : CRLF_HTML;
       expect(source[origin.offset]).toBe(merged.html[offset]);
     }
   });

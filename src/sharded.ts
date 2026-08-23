@@ -104,7 +104,9 @@ export function inlineStylesheets(
   html: string,
   contents: Map<string, string>,
 ): Merged {
-  const links = findStylesheetLinks(html).filter((link) => contents.has(link.href));
+  const links = findStylesheetLinks(html)
+    .filter((link) => contents.has(link.href))
+    .filter((link) => canInline(contents.get(link.href)!));
   if (links.length === 0) {
     return { html, segments: [{ start: 0, end: html.length, sourceStart: 0 }] };
   }
@@ -140,6 +142,20 @@ export function inlineStylesheets(
   }
 
   return { html: merged, segments };
+}
+
+/**
+ * Can this stylesheet be folded into a `<style>` block safely?
+ *
+ * CSS may legally contain `</style>` inside a string — `content: "</style>"` —
+ * and inlining that would close the block early, turning the rest of the
+ * stylesheet into markup. The analyzer would then report findings against
+ * elements the email does not contain, and every position after it would
+ * describe a region that no longer means what the mapping says. Rare, but the
+ * failure is silent and wrong, so such a stylesheet is left as its link.
+ */
+function canInline(css: string): boolean {
+  return !/<\/style/i.test(css);
 }
 
 export interface Origin {

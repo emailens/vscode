@@ -22,8 +22,15 @@ export interface Finding {
   message: string;
   /** Undefined for findings about the document as a whole. */
   loc?: SourceLocation;
-  /** Present when the same finding was reported for several clients. */
-  alsoInClients?: string[];
+  /**
+   * Every client this applies to, for a CSS compatibility finding.
+   *
+   * Present on exactly the compatibility findings — including those that
+   * affect a single client — so it also identifies what kind of finding this
+   * is. Content findings (links, spam, accessibility) have no clients and
+   * leave it undefined.
+   */
+  clients?: string[];
 }
 
 export interface ToFindingsOptions {
@@ -155,7 +162,7 @@ function compatibilityFindings(
       code: group.property,
       message: `${group.property} — ${parts.join("; ")}`,
       loc: group.loc,
-      ...(involved.length > 1 ? { alsoInClients: involved } : {}),
+      clients: involved,
     });
   }
 

@@ -55,7 +55,7 @@ describe("one underline per element, not per client", () => {
   test("a property broken in several clients is a single finding naming them", () => {
     const inline = findings().filter((f) => f.code === "border-radius" && f.loc!.line === 9);
     expect(inline).toHaveLength(1);
-    expect(inline[0].alsoInClients!.length).toBeGreaterThan(1);
+    expect(inline[0].clients!.length).toBeGreaterThan(1);
     expect(inline[0].source).toMatch(/^\d+ clients$/);
     // Clients where the property is dropped and where it is merely partial are
     // one finding, at the worse of the two severities.
@@ -84,13 +84,51 @@ describe("one underline per element, not per client", () => {
 });
 
 describe("filtering and fallbacks", () => {
-  test("clients can be narrowed", () => {
-    const only = findings(HTML, { clients: ["gmail-web"] });
-    const compat = only.filter((f) => f.alsoInClients || f.source.includes("-"));
-    for (const finding of compat) {
-      if (finding.alsoInClients) expect(finding.alsoInClients).toEqual(["gmail-web"]);
+  test("narrowing to a client drops the findings that are not about it", () => {
+    // border-radius is dropped by Outlook and fine in Gmail. Narrowing to
+    // Gmail must remove it entirely, not merely relabel it.
+    const all = findings().filter((f) => f.code === "border-radius");
+    expect(all.length).toBeGreaterThan(0);
+
+    const gmail = findings(HTML, { clients: ["gmail-web"] });
+    expect(gmail.filter((f) => f.code === "border-radius")).toHaveLength(0);
+  });
+
+  test("narrowing never leaves another client named in a message", () => {
+    const outlookOnly = findings(HTML, { clients: ["outlook-windows"] });
+    const compatibility = outlookOnly.filter((f) => f.clients);
+    expect(compatibility.length).toBeGreaterThan(0);
+
+    for (const finding of compatibility) {
+      expect(finding.clients).toEqual(["outlook-windows"]);
+      expect(finding.message).not.toMatch(/Gmail|Yahoo|Apple Mail/);
     }
-    expect(only.length).toBeGreaterThan(0);
+  });
+
+  test("narrowing changes nothing outside compatibility", () => {
+    // A broken link is broken in every client; filtering by client must not
+    // quietly drop the checks that have nothing to do with clients.
+    // `clients` is present on exactly the compatibility findings, so its
+    // absence is what identifies a content finding.
+    const all = findings().filter((f) => !f.clients);
+    const narrowed = findings(HTML, { clients: ["gmail-web"] }).filter((f) => !f.clients);
+    expect(narrowed.map((f) => f.code).sort()).toEqual(all.map((f) => f.code).sort());
+  });
+
+  test("linting the same document twice produces the same findings", () => {
+    // The extension re-lints on every idle keystroke; a report that varies run
+    // to run would make diagnostics flicker.
+    expect(JSON.stringify(findings())).toBe(JSON.stringify(findings()));
+  });
+
+  test("positions hold in a document with Windows line endings", () => {
+    const crlf = LINES.join("\r\n");
+    const link = toFindings(auditEmail(crlf, { positions: true })).find(
+      (f) => f.code === "insecure-link",
+    );
+    expect(crlf.slice(link!.loc!.offset, link!.loc!.offset + link!.loc!.length)).toBe(
+      'href="http://example.com"',
+    );
   });
 
   test("document-level findings are kept, without a position", () => {
@@ -102,7 +140,7 @@ describe("filtering and fallbacks", () => {
 
   test("a clean email produces no compatibility findings", () => {
     const clean = '<html lang="en"><head><meta charset="utf-8"><title>Hi</title></head><body><p>Hi</p></body></html>';
-    const compat = toFindings(auditEmail(clean, { positions: true })).filter((f) => f.alsoInClients);
+    const compat = toFindings(auditEmail(clean, { positions: true })).filter((f) => f.clients);
     expect(compat).toHaveLength(0);
   });
 });

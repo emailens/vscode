@@ -28,6 +28,8 @@ First release. Requires `@emailens/engine` 0.10.2.
 
 ### Fixed
 
+- **A stylesheet containing `</style>` corrupted the analysis.** CSS may legally hold that inside a string (`content: "</style>"`), and folding such a file into a `<style>` block ended the block early — everything after it parsed as markup, producing findings against elements the email does not have, at positions that no longer meant what the mapping said. Such a stylesheet is now left as its link.
+
 - **The bundle threw on load, so the extension did nothing.** `css-tree`'s ESM build calls `createRequire(import.meta.url)` to read its own data files; bundled to CommonJS that is `undefined`, and the module died before `activate()` ran. Caught by the integration suite on its first run — unit tests import the sources directly and never load the bundle. `build.mjs` now resolves such packages to their CommonJS build.
 
 ### Known limits
