@@ -7,6 +7,13 @@ import { repairFor, snippetFor, type Edit } from "./fixes";
 import { declarationAt, supportMarkdown } from "./hover";
 import { compileInWorkspace, formatOf, locateInSource, type Format } from "./compile";
 import {
+  commentSyntaxAt,
+  disableComment,
+  fileComment,
+  suppressionsIn,
+  type Suppressions,
+} from "./suppress";
+import {
   findStylesheetLinks,
   inlineStylesheets,
   isDocumentLevelRule,
@@ -72,6 +79,11 @@ const generations = new Map<string, number>();
 const timers = new Map<string, NodeJS.Timeout>();
 /** Which files each document has published diagnostics onto (its stylesheets). */
 const published = new Map<string, string[]>();
+/** What each document's own directives silenced, for the report. */
+const suppressed = new Map<
+  string,
+  { silenced: number; stale: ReturnType<Suppressions["unused"]> }
+>();
 
 export function activate(context: vscode.ExtensionContext) {
   diagnostics = vscode.languages.createDiagnosticCollection("emailens");
@@ -390,6 +402,7 @@ function forget(document: vscode.TextDocument) {
   hashes.delete(key);
   reports.delete(key);
   compiled.delete(key);
+  suppressed.delete(key);
   compileNotes.delete(key);
   generations.delete(key);
   diagnostics.delete(document.uri);
@@ -454,6 +467,18 @@ async function publish(
   byFile.set(own, []);
   uris.set(own, document.uri);
 
+  // Directives are read per file, not per email: a finding reported in a
+  // linked stylesheet is turned off by a comment in that stylesheet, which is
+  // where whoever wrote the CSS would look for it.
+  const rules = new Map<string, Suppressions>();
+  const suppressionsFor = (target: vscode.TextDocument) => {
+    const key = target.uri.toString();
+    let found = rules.get(key);
+    if (!found) rules.set(key, (found = suppressionsIn(target.getText())));
+    return found;
+  };
+  let silenced = 0;
+
   for (const finding of findings) {
     // A partial cannot answer for the whole email, so the checks that describe
     // one are dropped rather than reported against a file that isn't it.
@@ -483,6 +508,13 @@ async function publish(
       range = new vscode.Range(start, end);
     }
 
+    // A positionless finding passes no line, so only `disable-file` reaches
+    // it. Reporting it at 0,0 is a fallback, not a claim about line 1.
+    if (suppressionsFor(target).suppresses(finding.code, finding.loc ? range.start.line + 1 : undefined)) {
+      silenced++;
+      continue;
+    }
+
     const diagnostic = new vscode.Diagnostic(range, finding.message, severityOf(finding.severity));
     diagnostic.source = `emailens(${finding.source})`;
     diagnostic.code = finding.code;
@@ -496,6 +528,7 @@ async function publish(
   }
 
   for (const [key, list] of byFile) diagnostics.set(uris.get(key)!, list);
+  noteSuppressions(document, silenced, rules.get(own));
   // Remember which files this document put diagnostics on, so they can be
   // cleared when it stops producing them.
   const previous = published.get(own) ?? [];
@@ -609,6 +642,8 @@ function publishCompiled(
   format: Exclude<Format, "html">,
 ) {
   const source = document.getText();
+  const suppressions = suppressionsIn(source);
+  let silenced = 0;
   const list: vscode.Diagnostic[] = [...(compileNotes.get(document.uri.toString()) ?? [])];
   // Occurrences of one rule collapse: they were distinct positions in the
   // generated HTML, and here they would be the same position repeated.
@@ -625,6 +660,15 @@ function publishCompiled(
       ? new vscode.Range(document.positionAt(at.offset), document.positionAt(at.offset + at.length))
       : new vscode.Range(0, 0, 0, 0);
 
+    // Most findings in a compiled template have no position in the source, so
+    // most of them can only be turned off with `emailens-disable-file`. That
+    // is a real limitation of compiling without source maps (engine#7), not a
+    // reason to pretend they are all on line 1.
+    if (suppressions.suppresses(finding.code, at ? range.start.line + 1 : undefined)) {
+      silenced++;
+      continue;
+    }
+
     const diagnostic = new vscode.Diagnostic(
       range,
       at
@@ -638,6 +682,7 @@ function publishCompiled(
   }
 
   diagnostics.set(document.uri, list);
+  noteSuppressions(document, silenced, suppressions);
   // A compiled source never puts findings in another file: there is no <link>
   // to follow, and its partials are the compiler's business.
   const own = document.uri.toString();
@@ -645,6 +690,26 @@ function publishCompiled(
     if (key !== own) diagnostics.delete(vscode.Uri.parse(key));
   }
   published.set(own, [own]);
+}
+
+/**
+ * Remember what a document silenced, for `Emailens: Show Full Report`.
+ *
+ * A suppression that nothing ever mentions is how a stale disable comment
+ * outlives the problem it was written for — and how someone comes to believe a
+ * file is clean when it is only quiet.
+ */
+function noteSuppressions(
+  document: vscode.TextDocument,
+  silenced: number,
+  suppressions: Suppressions | undefined,
+) {
+  const key = document.uri.toString();
+  if (!silenced && !suppressions?.count) {
+    suppressed.delete(key);
+    return;
+  }
+  suppressed.set(key, { silenced, stale: suppressions?.unused() ?? [] });
 }
 
 function severityOf(severity: Finding["severity"]): vscode.DiagnosticSeverity {
@@ -699,9 +764,65 @@ function showReport() {
         `${score.errors} err, ${score.warnings} warn, ${score.info} info`,
     );
   }
+  const silence = suppressed.get(editor.document.uri.toString());
+  if (silence) {
+    output.appendLine("");
+    output.appendLine(
+      `${silence.silenced} finding${silence.silenced === 1 ? "" : "s"} suppressed by comments in this file.`,
+    );
+    // A directive that silences nothing is a stale disable comment outliving
+    // the problem it was written for. Nothing else in the editor would ever
+    // mention it, so the report has to.
+    for (const stale of silence.stale) {
+      const rules = stale.rules?.join(", ") ?? "everything";
+      output.appendLine(
+        `  line ${stale.line}: emailens-${stale.kind} ${rules} — silenced nothing, safe to delete`,
+      );
+    }
+  }
+
   output.appendLine("");
   output.appendLine(JSON.stringify(report, null, 2));
   output.show(true);
+}
+
+/**
+ * "Ignore this here" as an edit: a directive comment on the line above, at the
+ * same indentation, in the spelling that line's context actually parses.
+ */
+function silenceAction(
+  document: vscode.TextDocument,
+  diagnostic: vscode.Diagnostic,
+  rule: string,
+): vscode.CodeAction {
+  const syntax = commentSyntaxAt(
+    document.getText(),
+    document.offsetAt(diagnostic.range.start),
+    document.languageId,
+  );
+  // An empty range is the fallback for a finding with no position — a
+  // document-level rule, or one in a compiled template. A line-scoped comment
+  // cannot reach those, so offering one would be an action that appears to
+  // work and does not.
+  const positionless = diagnostic.range.isEmpty;
+
+  const action = new vscode.CodeAction(
+    positionless ? `Ignore ${rule} in this file` : `Ignore ${rule} on this line`,
+    vscode.CodeActionKind.QuickFix,
+  );
+
+  const line = document.lineAt(positionless ? 0 : diagnostic.range.start.line);
+  const indent = positionless ? "" : line.text.slice(0, line.firstNonWhitespaceCharacterIndex);
+  const comment = positionless
+    ? fileComment(rule, syntax)
+    : disableComment(rule, syntax);
+
+  action.edit = new vscode.WorkspaceEdit();
+  action.edit.insert(document.uri, new vscode.Position(line.lineNumber, 0), `${indent}${comment}\n`);
+  action.diagnostics = [diagnostic];
+  // Below the repair, which is almost always the better answer.
+  action.isPreferred = false;
+  return action;
 }
 
 /** FNV-1a. Not cryptographic — this only has to notice that text changed. */
@@ -752,6 +873,11 @@ class EmailensFixes implements vscode.CodeActionProvider {
 
       const repair = repairFor(text, rule, loc);
       if (repair) actions.push(editAction(document, diagnostic, repair));
+
+      // How anyone discovers the syntax at all. Offered on every finding,
+      // including the ones with no mechanical repair — those are the findings
+      // most likely to be a deliberate choice.
+      if (rule) actions.push(silenceAction(document, diagnostic, rule));
 
       // The client this was reported for, recovered from the source label the
       // diagnostic carries: `emailens(gmail-web)`.

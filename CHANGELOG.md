@@ -34,6 +34,12 @@ First release. Requires `@emailens/engine` 0.10.3, and MJML support additionally
 
 - **Project configuration.** `clients`, `skip` and `include` can be set in a `.emailensrc` or under an `emailens` key in `package.json`, and win over personal editor settings — a team's choices belong in the repo, next to the CI enforcing them.
 
+- **Suppression comments.** `<!-- emailens-disable-next-line insecure-link -->`, `disable-line`, `disable-file`, and `disable`/`enable` blocks, with an optional ` -- reason`. Every linter people already use has this, and without one the only controls were "skip this whole category for the whole project" and "exclude this file" — so a single disagreement cost a class of checks. The escape hatch is what makes the remaining findings worth reading: a panel you cannot silence is one people stop looking at.
+
+  Both comment spellings are understood, and the lightbulb writes the right one: an HTML comment inside a `<style>` block is a CSS syntax error, so a fix that inserted one would break the file it was meant to repair. Rules are tracked independently, so `disable a`, `disable b`, `enable a` leaves `b` off.
+
+  Findings that describe the whole email have no line to point at, so only `emailens-disable-file` reaches them and that is what the lightbulb offers — a line-scoped comment that appeared to work and did nothing would be worse than no action at all. The same holds for most findings in a compiled template. `Emailens: Show Full Report` counts what was suppressed and names any directive that silenced nothing ([#8](https://github.com/emailens/vscode/issues/8)).
+
 - **Status bar** showing the worst-scoring client, and `Emailens: Show Full Report` for per-client scores and the raw report.
 
 - **Restricted Mode is handled explicitly.** Compiling a template runs the workspace's own `mjml`, which is code from the folder you just opened, so it does not run until the folder is trusted — the manifest declares `untrustedWorkspaces: limited` and says why. HTML emails are linted in Restricted Mode either way; they execute nothing. Granting trust re-lints the open files rather than waiting for you to touch them.
