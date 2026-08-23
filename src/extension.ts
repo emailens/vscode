@@ -43,6 +43,16 @@ const compiled = new Map<string, string>();
 const compileNotes = new Map<string, vscode.Diagnostic[]>();
 /** Content hash per document, so an edit that changes nothing costs nothing. */
 const hashes = new Map<string, string>();
+/**
+ * A counter per document, bumped whenever a lint starts.
+ *
+ * Linting is asynchronous — a stylesheet is read from disk, an MJML template
+ * goes through a compiler that takes hundreds of milliseconds — and typing
+ * starts a new one every 300ms. Two can be in flight, and the older one can
+ * finish last and publish diagnostics for text that is no longer on screen.
+ * Each run checks that it is still the newest before it writes anything.
+ */
+const generations = new Map<string, number>();
 const timers = new Map<string, NodeJS.Timeout>();
 /** Which files each document has published diagnostics onto (its stylesheets). */
 const published = new Map<string, string[]>();
@@ -252,11 +262,12 @@ async function lint(document: vscode.TextDocument) {
   if (hashes.get(key) === hash) return;
   hashes.set(key, hash);
 
+  const generation = (generations.get(key) ?? 0) + 1;
+  generations.set(key, generation);
+  const superseded = () => generations.get(key) !== generation;
+
   if (text.length > MAX_HTML_SIZE) {
-    diagnostics.set(document.uri, []);
-    status.text = "$(mail) too large";
-    status.tooltip = `Emailens skips documents over ${Math.round(MAX_HTML_SIZE / 1024)} KB.`;
-    status.show();
+    tooLarge(document, `over ${Math.round(MAX_HTML_SIZE / 1024)} KB`);
     return;
   }
 
@@ -273,11 +284,25 @@ async function lint(document: vscode.TextDocument) {
     merged = config().get<boolean>("resolveStylesheetLinks", true)
       ? await withStylesheets(document, text)
       : { html: text, segments: [{ start: 0, end: text.length, sourceStart: 0 }] as Segment[] };
+    if (superseded()) return;
   } else {
     const html = await compileForAnalysis(document, text, format);
+    if (superseded()) return;
     if (!html) {
       compiled.delete(key);
       if (preview.previewing() === document) preview.render(true);
+      return;
+    }
+    // A template is small and its output is not: a few lines of MJML become
+    // kilobytes of tables. The source passed the size check; the HTML the
+    // engine is about to be handed may not, and `auditEmail` throwing into the
+    // output channel would leave the editor looking like it found nothing.
+    if (html.length > MAX_HTML_SIZE) {
+      compiled.delete(key);
+      tooLarge(
+        document,
+        `${Math.round(html.length / 1024)} KB once compiled, over the ${Math.round(MAX_HTML_SIZE / 1024)} KB limit`,
+      );
       return;
     }
     compiled.set(key, html);
@@ -303,6 +328,7 @@ async function lint(document: vscode.TextDocument) {
 
   reports.set(key, report);
   await publish(document, report, merged.segments, fragment, format);
+  if (superseded()) return;
   updateStatus();
   if (preview.previewing() === document) preview.render();
 }
@@ -315,6 +341,22 @@ async function lint(document: vscode.TextDocument) {
  * panel for a while after you close its tab, and that is the editor's
  * lifecycle rather than a leak here.
  */
+/** Say why a document is not being linted, rather than leaving it blank. */
+function tooLarge(document: vscode.TextDocument, why: string) {
+  const message = `Emailens skips this document: it is ${why}.`;
+  const diagnostic = new vscode.Diagnostic(
+    document.lineAt(0).range,
+    message,
+    vscode.DiagnosticSeverity.Information,
+  );
+  diagnostic.source = "emailens";
+  diagnostics.set(document.uri, [diagnostic]);
+  published.set(document.uri.toString(), [document.uri.toString()]);
+  status.text = "$(mail) too large";
+  status.tooltip = message;
+  status.show();
+}
+
 function forget(document: vscode.TextDocument) {
   const key = document.uri.toString();
   for (const other of published.get(key) ?? []) {
@@ -327,6 +369,7 @@ function forget(document: vscode.TextDocument) {
   reports.delete(key);
   compiled.delete(key);
   compileNotes.delete(key);
+  generations.delete(key);
   diagnostics.delete(document.uri);
 }
 

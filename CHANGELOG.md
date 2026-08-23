@@ -38,6 +38,12 @@ First release. Requires `@emailens/engine` 0.10.2.
 
 - **The bundle threw on load, so the extension did nothing.** `css-tree`'s ESM build calls `createRequire(import.meta.url)` to read its own data files; bundled to CommonJS that is `undefined`, and the module died before `activate()` ran. Caught by the integration suite on its first run — unit tests import the sources directly and never load the bundle. `build.mjs` now resolves such packages to their CommonJS build.
 
+### Fixed
+
+- **A document the linter skips now says so.** Past the engine's 2MB limit the extension cleared the diagnostics and set a status-bar item, which reads as "nothing wrong" to anyone looking at the Problems panel. It leaves an explanation there instead. This matters more with MJML, where a 190KB template compiles to 2.2MB of tables — the source passes the size check and the output does not.
+
+- **A slow lint can no longer overwrite a newer one.** Linting is asynchronous — a stylesheet read from disk, a template through a compiler that takes hundreds of milliseconds — and typing starts a new one every 300ms. Two could be in flight, and the older finishing last published diagnostics for text no longer on screen. Each run now checks it is still the newest before writing.
+
 ### Known limits
 
 - MJML findings carry a position only where the declaration is unambiguous in the source; the rest are reported against the file ([engine#7](https://github.com/emailens/engine/issues/7)).

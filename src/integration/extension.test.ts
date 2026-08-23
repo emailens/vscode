@@ -336,7 +336,9 @@ suite("the extension in a real editor", () => {
 
   test("a document too large to analyse is skipped, not crashed on", async () => {
     // The engine refuses past 2MB; the extension has to notice rather than
-    // throw inside an event handler and stop linting everything else.
+    // throw inside an event handler and stop linting everything else. It also
+    // has to say so: clearing the diagnostics and setting a status-bar item
+    // leaves a file that looks clean to anyone reading the Problems panel.
     const huge = `<body><p>${"x".repeat(2 * 1024 * 1024 + 10)}</p></body>`;
     const path = join(folder, "huge.html");
     writeFileSync(path, huge);
@@ -344,7 +346,9 @@ suite("the extension in a real editor", () => {
     await vscode.window.showTextDocument(document);
     await new Promise((resolve) => setTimeout(resolve, 1500));
 
-    assert.equal(emailensDiagnostics(document.uri).length, 0);
+    const found = emailensDiagnostics(document.uri);
+    assert.equal(found.length, 1, `expected the explanation, got ${found.length} diagnostics`);
+    assert.match(found[0].message, /skips this document/);
 
     // And a normal file opened afterwards still lints.
     const normal = await openLinted("after-huge.html", EMAIL);
@@ -436,6 +440,25 @@ suite("MJML templates in a real editor", () => {
       assert.equal(d.range.start.line, 0);
       assert.equal(d.range.start.character, 0);
     }
+  });
+
+  test("a template whose output is too large says so, rather than nothing", async () => {
+    // A few lines of MJML become kilobytes of tables, so a source well inside
+    // the limit can compile to output well outside it. Before, `auditEmail`
+    // threw into the output channel and the editor looked like it had found
+    // nothing wrong.
+    // ~11x expansion: 2400 columns is 190KB of MJML and 2.2MB of tables.
+    const columns = Array.from(
+      { length: 2400 },
+      (_, i) => `<mj-column><mj-text>Cell number ${i} with some words in it</mj-text></mj-column>`,
+    ).join("\n");
+    const document = await openInWorkspace(
+      "huge.mjml",
+      `<mjml><mj-body><mj-section>\n${columns}\n</mj-section></mj-body></mjml>`,
+    );
+    const found = emailensDiagnostics(document.uri);
+    assert.equal(found.length, 1, `expected one diagnostic, got ${found.length}`);
+    assert.match(found[0].message, /once compiled/);
   });
 
   test("a template MJML cannot parse says so, once", async () => {
