@@ -1,9 +1,91 @@
 {
-  "name": "demo-repo",
-  "version": "0.2.0",
-  "description": "A sample package.json",
-  "dependencies": {
-    "@primer/css": "17.0.1"
+  "name": "emailens",
+  "displayName": "Emailens — Email Rendering Linter",
+  "description": "See which email clients your HTML breaks in, while you write it. 250+ CSS properties across 21 clients, offline.",
+  "version": "0.1.0",
+  "publisher": "emailens",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/emailens/vscode.git"
   },
-  "license": "MIT"
+  "homepage": "https://emailens.dev",
+  "categories": ["Linters", "Programming Languages"],
+  "keywords": ["email", "html-email", "outlook", "gmail", "css", "linter"],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./out/extension.js",
+  "activationEvents": ["onLanguage:html"],
+  "contributes": {
+    "commands": [
+      {
+        "command": "emailens.lintDocument",
+        "title": "Emailens: Lint This Email"
+      },
+      {
+        "command": "emailens.showReport",
+        "title": "Emailens: Show Full Report"
+      }
+    ],
+    "configuration": {
+      "title": "Emailens",
+      "properties": {
+        "emailens.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Lint HTML emails."
+        },
+        "emailens.include": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": ["**/*.html", "**/*.htm"],
+          "markdownDescription": "Glob patterns to lint. Keeps the linter out of HTML that isn't email — set this to e.g. `emails/**/*.html` for a mixed repo."
+        },
+        "emailens.run": {
+          "type": "string",
+          "enum": ["onType", "onSave"],
+          "default": "onType",
+          "description": "When to re-lint."
+        },
+        "emailens.clients": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "markdownDescription": "Client IDs to report on. Empty means all 21. Run `Emailens: Show Full Report` to see the list."
+        },
+        "emailens.skip": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["spam", "links", "accessibility", "images", "compatibility", "inboxPreview", "size", "templateVariables", "overflow", "visual"]
+          },
+          "default": [],
+          "description": "Checks to skip."
+        },
+        "emailens.maxOccurrencesPerRule": {
+          "type": "number",
+          "default": 20,
+          "markdownDescription": "A single broken rule can occur in dozens of elements. Underline at most this many of them per rule, so one mistake doesn't fill the Problems panel."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node --target=node20",
+    "watch": "npm run build -- --sourcemap --watch",
+    "vscode:prepublish": "npm run build -- --minify",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@emailens/engine": "^0.10.2"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.14",
+    "@types/node": "^25.3.0",
+    "@types/vscode": "^1.90.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.9.3"
+  }
 }
