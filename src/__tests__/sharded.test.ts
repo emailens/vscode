@@ -99,7 +99,7 @@ describe("stylesheets in their own file", () => {
     const origin = originOf(merged.segments, warning.loc!.offset)!;
     expect(origin.href).toBeUndefined();
     expect(html.slice(origin.offset, origin.offset + warning.loc!.length)).toBe(
-      'style="box-shadow:0 0 2px #000"',
+      "box-shadow:0 0 2px #000",
     );
   });
 
@@ -205,7 +205,7 @@ describe("positions survive Windows line endings", () => {
 
     expect(origin.href).toBeUndefined();
     expect(CRLF_HTML.slice(origin.offset, origin.offset + warning.loc!.length)).toBe(
-      'style="box-shadow:0 0 2px #000"',
+      "box-shadow:0 0 2px #000",
     );
   });
 

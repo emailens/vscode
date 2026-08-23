@@ -2,13 +2,15 @@
 
 ## 0.1.0 — unreleased
 
-First release. Requires `@emailens/engine` 0.10.2, and MJML support additionally requires `mjml` in your own workspace.
+First release. Requires `@emailens/engine` 0.10.3, and MJML support additionally requires `mjml` in your own workspace.
 
 ### Added
 
 - **Linting as you type.** Every check `auditEmail()` runs — CSS compatibility across 21 clients, spam, accessibility, links, images, overflow, visual bugs, inbox preview, size, template variables — reported in the Problems panel on the characters that caused them. Audits are debounced 300ms and skipped when a content hash shows the text is unchanged, so saving or undoing whitespace costs nothing.
 
 - **Partial support is reported on the values that break, not on the property.** caniemail rates `font-size` partial in Outlook because `rem` is dropped, and `background` partial because only the colour survives, so the engine used to underline `font-size: 14px` and `background: #ffffff` too. Engine 0.10.2 gates eight more properties on the value actually written, which takes 982 findings down to 387 across its own fixtures, and points each surviving finding at the declaration that caused it rather than at every declaration of that property. What is left in the Problems panel is what a client will really render differently.
+
+- **An inline style underlines the declaration, not the attribute.** `style="margin:0;padding:0;font-size:1rem;color:#333"` underlined end to end says "something in here"; the squiggle sits on `font-size:1rem`, and a Quick Fix edits that. Where the same property is declared twice, each client is pointed at the one it actually breaks on.
 
 - **A rule broken in twelve elements underlines twelve elements.** The engine records every occurrence of a finding, and each gets its own squiggle, capped by `emailens.maxOccurrencesPerRule` so one mistake can't fill the panel.
 
@@ -49,4 +51,3 @@ First release. Requires `@emailens/engine` 0.10.2, and MJML support additionally
 - MJML findings carry a position only where the declaration is unambiguous in the source; the rest are reported against the file ([engine#7](https://github.com/emailens/engine/issues/7)).
 - Maizzle 6 templates are Vue single-file components, and React Email templates are JavaScript. Neither is compiled yet — lint the built output.
 - Handlebars, Liquid and similar includes (`{{> header }}`, `{% include %}`) are not resolved: the extension does not guess at your template engine.
-- An inline style anchors on the whole `style="…"` attribute rather than the individual declaration.
