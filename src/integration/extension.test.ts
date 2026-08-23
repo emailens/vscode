@@ -1,0 +1,473 @@
+import * as assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import * as vscode from "vscode";
+
+/**
+ * The layer the unit tests cannot reach.
+ *
+ * `report.ts`, `fixes.ts` and the rest are tested against the real engine with
+ * no editor, which covers what gets reported and where. What that cannot cover
+ * is whether any of it arrives: whether the extension activates, whether
+ * diagnostics reach the Problems panel on the right characters, whether a
+ * lightbulb produces an edit. Those are asserted here, in a real VS Code.
+ */
+
+const EMAIL = [
+  /*  1 */ '<html lang="en">',
+  /*  2 */ "<head>",
+  /*  3 */ '  <meta charset="utf-8"><title>Order shipped</title>',
+  /*  4 */ "  <style>",
+  /*  5 */ "    .card { border-radius: 8px; }",
+  /*  6 */ "  </style>",
+  /*  7 */ "</head>",
+  /*  8 */ "<body>",
+  /*  9 */ '  <a href="http://example.com/track">Track your order</a>',
+  /* 10 */ '  <img src="logo.png" width="600" height="200">',
+  /* 11 */ "  <p>Hello {{first_name}}</p>",
+  /* 12 */ "</body>",
+  /* 13 */ "</html>",
+].join("\n");
+
+let folder: string;
+
+/** Open a file and wait for the extension to publish diagnostics for it. */
+async function openLinted(name: string, contents: string): Promise<vscode.TextDocument> {
+  const path = join(folder, name);
+  writeFileSync(path, contents);
+  const document = await vscode.workspace.openTextDocument(path);
+  await vscode.window.showTextDocument(document);
+  await waitFor(() => vscode.languages.getDiagnostics(document.uri).length > 0);
+  return document;
+}
+
+async function waitFor(condition: () => boolean, timeout = 15_000): Promise<void> {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("timed out waiting for the extension");
+}
+
+function emailensDiagnostics(uri: vscode.Uri): vscode.Diagnostic[] {
+  return vscode.languages
+    .getDiagnostics(uri)
+    .filter((d) => String(d.source ?? "").startsWith("emailens"));
+}
+
+suite("the extension in a real editor", () => {
+  suiteSetup(() => {
+    folder = mkdtempSync(join(tmpdir(), "emailens-integration-"));
+  });
+
+  test("it activates when an HTML file is opened", async () => {
+    const extension = vscode.extensions.getExtension("emailens.emailens");
+    assert.ok(extension, "the extension is not installed in this instance");
+    await openLinted("activate.html", EMAIL);
+    assert.equal(extension!.isActive, true);
+  });
+
+  test("diagnostics reach the Problems panel", async () => {
+    const document = await openLinted("problems.html", EMAIL);
+    const found = emailensDiagnostics(document.uri);
+    assert.ok(found.length > 0, "no emailens diagnostics were published");
+  });
+
+  test("a diagnostic underlines the characters that caused it", async () => {
+    const document = await openLinted("range.html", EMAIL);
+    const link = emailensDiagnostics(document.uri).find((d) => d.code === "insecure-link");
+    assert.ok(link, "the insecure link was not reported");
+
+    // The range is what the user sees. Assert on the text inside it.
+    assert.equal(document.getText(link!.range), 'href="http://example.com/track"');
+    assert.equal(link!.range.start.line, 8); // zero-based: line 9
+  });
+
+  test("a CSS finding lands on the declaration inside the <style> block", async () => {
+    const document = await openLinted("css.html", EMAIL);
+    const radius = emailensDiagnostics(document.uri).find((d) => d.code === "border-radius");
+    assert.ok(radius, "border-radius was not reported");
+    assert.equal(document.getText(radius!.range), "border-radius: 8px");
+  });
+
+  test("one finding names several clients rather than stacking squiggles", async () => {
+    const document = await openLinted("clients.html", EMAIL);
+    const radius = emailensDiagnostics(document.uri).filter((d) => d.code === "border-radius");
+    assert.equal(radius.length, 1, "the same property was reported more than once for one position");
+    assert.match(radius[0].message, /not supported in/);
+  });
+
+  test("a Quick Fix is offered, and applying it repairs the source", async () => {
+    const document = await openLinted("fix.html", EMAIL);
+    const link = emailensDiagnostics(document.uri).find((d) => d.code === "insecure-link");
+    assert.ok(link);
+
+    const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+      "vscode.executeCodeActionProvider",
+      document.uri,
+      link!.range,
+    );
+    const upgrade = actions?.find((a) => a.title === "Use https://");
+    assert.ok(upgrade, "no https Quick Fix was offered");
+    assert.ok(upgrade!.edit, "the Quick Fix carries no edit");
+
+    assert.equal(await vscode.workspace.applyEdit(upgrade!.edit!), true);
+    assert.match(document.getText(), /href="https:\/\/example\.com\/track"/);
+  });
+
+  test("hovering a property explains where it breaks", async () => {
+    const document = await openLinted("hover.html", EMAIL);
+    const offset = EMAIL.indexOf("border-radius") + 3;
+    const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+      "vscode.executeHoverProvider",
+      document.uri,
+      document.positionAt(offset),
+    );
+    const text = (hovers ?? [])
+      .flatMap((h) => h.contents)
+      .map((c) => (typeof c === "string" ? c : (c as vscode.MarkdownString).value))
+      .join("\n");
+    assert.match(text, /border-radius/);
+    assert.match(text, /Dropped in:/);
+  });
+
+  test("editing the document updates the diagnostics", async () => {
+    const document = await openLinted("edit.html", EMAIL);
+    assert.ok(emailensDiagnostics(document.uri).some((d) => d.code === "insecure-link"));
+
+    const editor = await vscode.window.showTextDocument(document);
+    const at = document.positionAt(EMAIL.indexOf("http://") + 4);
+    await editor.edit((builder) => builder.insert(at, "s"));
+
+    await waitFor(() => !emailensDiagnostics(document.uri).some((d) => d.code === "insecure-link"));
+  });
+
+  test("a stylesheet's problems are reported in the stylesheet", async () => {
+    writeFileSync(join(folder, "styles.css"), ".card {\n  border-radius: 8px;\n}\n");
+    const linked = [
+      '<html lang="en">',
+      "<head>",
+      '  <meta charset="utf-8"><title>T</title>',
+      '  <link rel="stylesheet" href="styles.css">',
+      "</head>",
+      '<body><div class="card">hi</div></body>',
+      "</html>",
+    ].join("\n");
+
+    const document = await openLinted("linked.html", linked);
+    const cssUri = vscode.Uri.file(join(folder, "styles.css"));
+    await waitFor(() => emailensDiagnostics(cssUri).length > 0);
+
+    const css = await vscode.workspace.openTextDocument(cssUri);
+    const radius = emailensDiagnostics(cssUri).find((d) => d.code === "border-radius");
+    assert.ok(radius, "the finding was not reported in the stylesheet");
+    assert.equal(css.getText(radius!.range), "border-radius: 8px");
+  });
+
+  test("a partial is not judged as a whole email", async () => {
+    const document = await openLinted("partial.html", '<td><a href="http://x.test">Track</a></td>');
+    const codes = emailensDiagnostics(document.uri).map((d) => String(d.code));
+
+    // What the fragment gets wrong is still reported…
+    assert.ok(codes.includes("insecure-link"));
+    // …and what only a whole email can answer for is not.
+    for (const rule of ["missing-lang", "missing-charset", "gmail-clipped", "missing-subject"]) {
+      assert.ok(!codes.includes(rule), `${rule} was reported against a partial`);
+    }
+  });
+
+  test("the preview opens as a webview panel beside the editor", async () => {
+    await openLinted("preview.html", EMAIL);
+    await vscode.commands.executeCommand("emailens.preview");
+    await waitFor(() => previewTab() !== undefined);
+
+    const tab = previewTab()!;
+    // The title names the client being rendered, which is the whole point of it.
+    assert.match(tab.label, /^Preview — /);
+    assert.ok(tab.input instanceof vscode.TabInputWebview, "the preview is not a webview");
+    assert.notEqual(tab.group.viewColumn, vscode.ViewColumn.One, "it opened over the editor");
+  });
+
+  test("the preview follows the email you switch to", async () => {
+    await openLinted("first.html", EMAIL);
+    await vscode.commands.executeCommand("emailens.preview");
+    await waitFor(() => previewTab() !== undefined);
+
+    const second = await openLinted("second.html", EMAIL.replace("Track your order", "Second"));
+    await vscode.window.showTextDocument(second, vscode.ViewColumn.One);
+    // It should still be showing something, rather than closing or erroring.
+    await waitFor(() => previewTab() !== undefined);
+    assert.ok(previewTab());
+  });
+
+  test("fixing everything empties the Problems panel for that file", async () => {
+    // The complement of reporting: diagnostics have to be withdrawn, not just
+    // added. Closing the editor would be the other way to test this, but VS
+    // Code keeps a TextDocument alive after its editors close and disposes it
+    // whenever it likes, so that timing is not something to assert on.
+    const document = await openLinted("cleanup.html", EMAIL);
+    assert.ok(emailensDiagnostics(document.uri).length > 0);
+
+    const clean = [
+      '<html lang="en">',
+      '<head><meta charset="utf-8"><title>Order shipped</title></head>',
+      "<body>",
+      '  <p style="color:#1a1a1a">Your order shipped on Tuesday and is on its way to you now.</p>',
+      '  <a href="https://example.com/track" style="color:#1a1a1a">Track your order</a>',
+      '  <a href="https://example.com/unsubscribe" style="color:#1a1a1a">Unsubscribe</a>',
+      "  <address>1 Main St, Springfield</address>",
+      "</body>",
+      "</html>",
+    ].join("\n");
+
+    const editor = await vscode.window.showTextDocument(document);
+    await editor.edit((builder) =>
+      builder.replace(new vscode.Range(0, 0, document.lineCount, 0), clean),
+    );
+
+    // Every error and warning goes. Info-level notes can remain: properties
+    // with partial support in some client are a fact about the email, not
+    // something to fix, and an email with none of them barely exists.
+    //
+    // Writing this fixture is instructive. An earlier version added a preheader
+    // as `<div style="display:none">`, which the spam scorer reports as hidden
+    // text — correctly: the real preheader idiom carries `max-height:0`,
+    // `overflow:hidden` and `mso-hide:all`, and the engine exempts that one.
+    await waitFor(
+      () =>
+        emailensDiagnostics(document.uri).every(
+          (d) => d.severity === vscode.DiagnosticSeverity.Information,
+        ),
+      20_000,
+    );
+
+    const remaining = emailensDiagnostics(document.uri);
+    for (const rule of ["insecure-link", "img-missing-alt", "unresolved-variable", "border-radius"]) {
+      assert.ok(!remaining.some((d) => d.code === rule), `${rule} survived the rewrite`);
+    }
+  });
+
+  test("removing a stylesheet link clears the diagnostics it put in the stylesheet", async () => {
+    // Diagnostics published onto another file have to be withdrawn when they
+    // stop applying, or a stale squiggle sits in the CSS with nothing to
+    // explain it.
+    writeFileSync(join(folder, "stale.css"), ".card {\n  border-radius: 8px;\n}\n");
+    const linked = [
+      '<html lang="en">',
+      '<head><meta charset="utf-8"><title>T</title>',
+      '  <link rel="stylesheet" href="stale.css">',
+      "</head>",
+      '<body><div class="card">hi</div></body>',
+      "</html>",
+    ].join("\n");
+
+    const document = await openLinted("stale.html", linked);
+    const cssUri = vscode.Uri.file(join(folder, "stale.css"));
+    await waitFor(() => emailensDiagnostics(cssUri).length > 0);
+
+    const editor = await vscode.window.showTextDocument(document);
+    const line = document.lineAt(2);
+    await editor.edit((builder) => builder.delete(line.rangeIncludingLineBreak));
+
+    await waitFor(() => emailensDiagnostics(cssUri).length === 0);
+  });
+
+  test("linting the same document repeatedly does not duplicate diagnostics", async () => {
+    const document = await openLinted("repeat.html", EMAIL);
+    const before = emailensDiagnostics(document.uri).length;
+
+    for (let i = 0; i < 3; i++) {
+      await vscode.commands.executeCommand("emailens.lintDocument");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    assert.equal(emailensDiagnostics(document.uri).length, before);
+  });
+
+  test("a setting change re-lints the open documents", async () => {
+    const document = await openLinted("settings.html", EMAIL);
+    const config = vscode.workspace.getConfiguration("emailens");
+    assert.ok(emailensDiagnostics(document.uri).some((d) => d.code === "border-radius"));
+
+    try {
+      // border-radius is fine in Gmail, so narrowing to it must remove the
+      // finding — and must do so without the file being touched.
+      await config.update("clients", ["gmail-web"], vscode.ConfigurationTarget.Global);
+      await waitFor(() => !emailensDiagnostics(document.uri).some((d) => d.code === "border-radius"));
+    } finally {
+      await config.update("clients", undefined, vscode.ConfigurationTarget.Global);
+    }
+    await waitFor(() => emailensDiagnostics(document.uri).some((d) => d.code === "border-radius"));
+  });
+
+  test("skipped checks disappear from the Problems panel", async () => {
+    const document = await openLinted("skip.html", EMAIL);
+    const config = vscode.workspace.getConfiguration("emailens");
+    assert.ok(emailensDiagnostics(document.uri).some((d) => d.source?.includes("template-vars")));
+
+    try {
+      await config.update("skip", ["templateVariables"], vscode.ConfigurationTarget.Global);
+      await waitFor(() =>
+        !emailensDiagnostics(document.uri).some((d) => d.source?.includes("template-vars")),
+      );
+      // …and the rest of the checks keep running.
+      assert.ok(emailensDiagnostics(document.uri).some((d) => d.code === "insecure-link"));
+    } finally {
+      await config.update("skip", undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
+  test("the occurrence cap limits how many elements one rule underlines", async () => {
+    const many = ["<body>", ...Array.from({ length: 12 }, () => '  <div style="border-radius:4px">x</div>'), "</body>"].join("\n");
+    const config = vscode.workspace.getConfiguration("emailens");
+
+    try {
+      await config.update("maxOccurrencesPerRule", 3, vscode.ConfigurationTarget.Global);
+      const document = await openLinted("cap.html", many);
+      await waitFor(
+        () => emailensDiagnostics(document.uri).filter((d) => d.code === "border-radius").length === 3,
+      );
+    } finally {
+      await config.update("maxOccurrencesPerRule", undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
+  test("a document too large to analyse is skipped, not crashed on", async () => {
+    // The engine refuses past 2MB; the extension has to notice rather than
+    // throw inside an event handler and stop linting everything else. It also
+    // has to say so: clearing the diagnostics and setting a status-bar item
+    // leaves a file that looks clean to anyone reading the Problems panel.
+    const huge = `<body><p>${"x".repeat(2 * 1024 * 1024 + 10)}</p></body>`;
+    const path = join(folder, "huge.html");
+    writeFileSync(path, huge);
+    const document = await vscode.workspace.openTextDocument(path);
+    await vscode.window.showTextDocument(document);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+
+    const found = emailensDiagnostics(document.uri);
+    assert.equal(found.length, 1, `expected the explanation, got ${found.length} diagnostics`);
+    assert.match(found[0].message, /skips this document/);
+
+    // And a normal file opened afterwards still lints.
+    const normal = await openLinted("after-huge.html", EMAIL);
+    assert.ok(emailensDiagnostics(normal.uri).length > 0);
+  });
+});
+
+/** The preview panel's tab, if it is open. */
+function previewTab(): vscode.Tab | undefined {
+  return vscode.window.tabGroups.all
+    .flatMap((group) => group.tabs)
+    .find((tab) => tab.label.startsWith("Preview"));
+}
+
+/**
+ * MJML sources, compiled by the real MJML.
+ *
+ * The compiler comes from the workspace, so this links the repo's own copy
+ * into the integration workspace's `node_modules` and checks that the bundled
+ * extension found it, ran it, and reported findings from its output. The real
+ * one rather than a stub: a stub of MJML is how the first version of this
+ * feature shipped two bugs.
+ */
+suite("MJML templates in a real editor", () => {
+  const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+
+  suiteSetup(() => {
+    assert.ok(workspace, "the integration suite needs a workspace folder open");
+    const link = join(workspace!, "node_modules", "mjml");
+    mkdirSync(join(workspace!, "node_modules"), { recursive: true });
+    rmSync(link, { recursive: true, force: true });
+    symlinkSync(dirname(require.resolve("mjml/package.json")), link, "dir");
+  });
+
+  /** Open a file in the workspace folder and wait for diagnostics. */
+  async function openInWorkspace(name: string, contents: string): Promise<vscode.TextDocument> {
+    const path = join(workspace!, name);
+    writeFileSync(path, contents);
+    const document = await vscode.workspace.openTextDocument(path);
+    await vscode.window.showTextDocument(document);
+    await waitFor(() => vscode.languages.getDiagnostics(document.uri).length > 0);
+    return document;
+  }
+
+  test("an .mjml file is linted through the workspace's compiler", async () => {
+    // `1rem` is dropped by Outlook and Yahoo. It exists only in the template,
+    // and the finding can only come from the compiled output — so seeing it
+    // proves the whole path: activation on a non-HTML language, resolution of
+    // the workspace's compiler, the compile, and the audit of its output.
+    const document = await openInWorkspace(
+      "welcome.mjml",
+      `<mjml><mj-body><mj-section><mj-column>\n  <mj-text font-size="1rem">Hello</mj-text>\n</mj-column></mj-section></mj-body></mjml>`,
+    );
+    const found = emailensDiagnostics(document.uri);
+    assert.ok(found.length > 0, "no diagnostics for the MJML template");
+    assert.ok(
+      found.some((d) => String(d.code) === "font-size"),
+      `expected a font-size finding, got: ${found.map((d) => d.code).join(", ")}`,
+    );
+  });
+
+  test("MJML's own complaint about the template is reported, on its line", async () => {
+    // Real MJML objects to `1rem` (it wants px) and compiles it anyway. The
+    // complaint is the most template-specific advice available, and treating
+    // it as a compile failure — which an earlier version did — would have
+    // thrown away a working email instead.
+    const document = await openInWorkspace(
+      "validation.mjml",
+      `<mjml><mj-body><mj-section><mj-column>\n  <mj-text font-size="1rem">Hello</mj-text>\n</mj-column></mj-section></mj-body></mjml>`,
+    );
+    const note = emailensDiagnostics(document.uri).find((d) => d.source === "emailens(mjml)");
+    assert.ok(note, "MJML's validation note did not reach the Problems panel");
+    assert.match(note!.message, /font-size/);
+    assert.equal(note!.range.start.line, 1, "the note should sit on the mj-text line");
+    assert.ok(!note!.message.includes(workspace!), "the note leaked an absolute path");
+  });
+
+  test("a finding says when its position is the file rather than the declaration", async () => {
+    const document = await openInWorkspace(
+      "unmapped.mjml",
+      `<mjml><mj-body><mj-section><mj-column>\n  <mj-text>Hello</mj-text>\n</mj-column></mj-section></mj-body></mjml>`,
+    );
+    const found = emailensDiagnostics(document.uri);
+    // Nothing in this template names a CSS property, so every finding comes
+    // from generated markup and none of them may claim a position.
+    const unmapped = found.filter((d) => d.message.includes("compiled output"));
+    assert.ok(unmapped.length > 0, "expected the compiled-output caveat on unmapped findings");
+    for (const d of unmapped) {
+      assert.equal(d.range.start.line, 0);
+      assert.equal(d.range.start.character, 0);
+    }
+  });
+
+  test("a template whose output is too large says so, rather than nothing", async () => {
+    // A few lines of MJML become kilobytes of tables, so a source well inside
+    // the limit can compile to output well outside it. Before, `auditEmail`
+    // threw into the output channel and the editor looked like it had found
+    // nothing wrong.
+    // ~11x expansion: 2400 columns is 190KB of MJML and 2.2MB of tables.
+    const columns = Array.from(
+      { length: 2400 },
+      (_, i) => `<mj-column><mj-text>Cell number ${i} with some words in it</mj-text></mj-column>`,
+    ).join("\n");
+    const document = await openInWorkspace(
+      "huge.mjml",
+      `<mjml><mj-body><mj-section>\n${columns}\n</mj-section></mj-body></mjml>`,
+    );
+    const found = emailensDiagnostics(document.uri);
+    assert.equal(found.length, 1, `expected one diagnostic, got ${found.length}`);
+    assert.match(found[0].message, /once compiled/);
+  });
+
+  test("a template MJML cannot parse says so, once", async () => {
+    // The honest outcome is one diagnostic carrying the compiler's own error,
+    // not silence and not a wall of findings against markup nobody compiled.
+    const document = await openInWorkspace("broken.mjml", "<p>this is not mjml</p>");
+    const found = emailensDiagnostics(document.uri);
+    assert.equal(found.length, 1, `expected one diagnostic, got ${found.length}`);
+    assert.match(found[0].message, /mjml/i);
+  });
+
+});

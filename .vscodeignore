@@ -1,0 +1,10 @@
+.vscode/**
+.github/**
+src/**
+out/**/*.map
+node_modules/**
+tsconfig.json
+docs/SCOPE.md
+CONTRIBUTING.md
+CODE_OF_CONDUCT.md
+ROADMAP.md
